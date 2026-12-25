@@ -259,8 +259,13 @@ export interface SlideElement {
   w: number; // % 0..100
   h: number; // % 0..100
   rotation?: number; // degrees
+  flipH?: boolean;
+  flipV?: boolean;
+  shapeType?: string;
+  shapeAdjusts?: number[];
   paragraphs?: SlideTextParagraph[];
   fillColor?: string;
+  fillGradient?: string;
   strokeColor?: string;
   strokeWidth?: number;
   borderRadius?: number;

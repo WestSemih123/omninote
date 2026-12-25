@@ -156,6 +156,17 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   ];
 }
 
+function srgbToLinear(c: number): number {
+  const s = Math.max(0, Math.min(1, c / 255));
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(lin: number): number {
+  const l = Math.max(0, Math.min(1, lin));
+  const s = l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+  return Math.round(Math.max(0, Math.min(255, s * 255)));
+}
+
 function applyColorTransforms(baseHex: string, clrNode: Element): string {
   let [r, g, b] = hexToRgb(baseHex);
   const children = Array.from(clrNode.children);
@@ -164,13 +175,14 @@ function applyColorTransforms(baseHex: string, clrNode: Element): string {
   for (const ch of children) {
     const val = parseInt(ch.getAttribute('val') ?? '0', 10) / 100000;
     if (ch.localName === 'tint') {
-      r = r * val + 255 * (1 - val);
-      g = g * val + 255 * (1 - val);
-      b = b * val + 255 * (1 - val);
+      // OOXML ECMA-376: tint operates in linear scRGB space before sRGB encoding
+      r = linearToSrgb(srgbToLinear(r) * val + (1 - val));
+      g = linearToSrgb(srgbToLinear(g) * val + (1 - val));
+      b = linearToSrgb(srgbToLinear(b) * val + (1 - val));
     } else if (ch.localName === 'shade') {
-      r = r * val;
-      g = g * val;
-      b = b * val;
+      r = linearToSrgb(srgbToLinear(r) * val);
+      g = linearToSrgb(srgbToLinear(g) * val);
+      b = linearToSrgb(srgbToLinear(b) * val);
     } else if (ch.localName === 'lumMod') {
       const [h, s, l] = rgbToHsl(r, g, b);
       [r, g, b] = hslToRgb(h, s, Math.max(0, Math.min(1, l * val)));
@@ -497,6 +509,52 @@ interface ParsedBg {
   bgImage?: string;
 }
 
+function buildCssGradient(
+  gradFill: Element,
+  theme: ThemeColorMap
+): { fallbackColor?: string; gradient?: string } {
+  const gsNodes = Array.from(gradFill.getElementsByTagNameNS('*', 'gs')).sort(
+    (a, b) => parseInt(a.getAttribute('pos') ?? '0', 10) - parseInt(b.getAttribute('pos') ?? '0', 10)
+  );
+  const stops = gsNodes
+    .map((gs) => {
+      const pos = Math.round(parseInt(gs.getAttribute('pos') ?? '0', 10) / 1000);
+      const col = extractColorFromNode(gs, theme);
+      return col ? { pos, col, text: `${col} ${pos}%` } : null;
+    })
+    .filter((s): s is { pos: number; col: string; text: string } => s !== null);
+
+  if (stops.length < 2) {
+    return stops[0] ? { fallbackColor: stops[0].col } : {};
+  }
+
+  const fallbackColor = stops[stops.length - 1].col || stops[0].col;
+  const pathEl = getDirectChild(gradFill, 'path');
+  if (pathEl) {
+    const fillToRect = getDirectChild(pathEl, 'fillToRect');
+    const l = parseInt(fillToRect?.getAttribute('l') ?? '50000', 10);
+    const t = parseInt(fillToRect?.getAttribute('t') ?? '50000', 10);
+    const r = parseInt(fillToRect?.getAttribute('r') ?? '0', 10);
+    const b = parseInt(fillToRect?.getAttribute('b') ?? '0', 10);
+    // Center of fillToRect in % (when only l/t are given like l=100000, t=100000 -> corner 100%, 100%)
+    const cx = fillToRect?.hasAttribute('r') ? Math.round((l + (100000 - r)) / 2000) : Math.round(l / 1000);
+    const cy = fillToRect?.hasAttribute('b') ? Math.round((t + (100000 - b)) / 2000) : Math.round(t / 1000);
+    return {
+      fallbackColor,
+      gradient: `radial-gradient(ellipse farthest-corner at ${cx}% ${cy}%, ${stops.map((s) => s.text).join(', ')})`,
+    };
+  }
+
+  const linEl = getDirectChild(gradFill, 'lin');
+  // OOXML ang: 0 = left-to-right (CSS 90deg), 5400000 (90deg) = top-to-bottom (CSS 180deg)
+  const ooxmlDeg = linEl ? parseInt(linEl.getAttribute('ang') ?? '5400000', 10) / 60000 : 90;
+  const cssDeg = Math.round((ooxmlDeg + 90) % 360);
+  return {
+    fallbackColor,
+    gradient: `linear-gradient(${cssDeg}deg, ${stops.map((s) => s.text).join(', ')})`,
+  };
+}
+
 async function extractBackground(
   zip: JSZip,
   doc: Document | null,
@@ -516,20 +574,11 @@ async function extractBackground(
 
   const gradFill = bg.getElementsByTagNameNS('*', 'gradFill')[0];
   if (gradFill) {
-    const stops = Array.from(gradFill.getElementsByTagNameNS('*', 'gs'))
-      .map((gs) => {
-        const pos = Math.round(parseInt(gs.getAttribute('pos') ?? '0', 10) / 1000);
-        const col = extractColorFromNode(gs, theme);
-        return col ? `${col} ${pos}%` : null;
-      })
-      .filter((s): s is string => s !== null);
-    if (stops.length >= 2) {
-      const firstCol = extractColorFromNode(gradFill.getElementsByTagNameNS('*', 'gs')[0], theme);
-      return {
-        bgColor: firstCol,
-        bgGradient: `linear-gradient(180deg, ${stops.join(', ')})`,
-      };
+    const { fallbackColor, gradient } = buildCssGradient(gradFill, theme);
+    if (gradient) {
+      return { bgColor: fallbackColor, bgGradient: gradient };
     }
+    if (fallbackColor) return { bgColor: fallbackColor };
   }
 
   const solid = bg.getElementsByTagNameNS('*', 'solidFill')[0];
@@ -553,6 +602,8 @@ interface RawBox {
   cx: number;
   cy: number;
   rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
 }
 
 function getDirectXfrm(node: Element): RawBox | null {
@@ -571,10 +622,12 @@ function getDirectXfrm(node: Element): RawBox | null {
   const y = parseInt(off.getAttribute('y') ?? '0', 10);
   const cx = parseInt(ext.getAttribute('cx') ?? '0', 10);
   const cy = parseInt(ext.getAttribute('cy') ?? '0', 10);
-  if (cx <= 0 || cy <= 0) return null;
+  if (cx <= 0 && cy <= 0) return null;
   const rotAttr = xfrm.getAttribute('rot');
   const rot = rotAttr ? Math.round(parseInt(rotAttr, 10) / 60000) : undefined;
-  return { x, y, cx, cy, rot };
+  const flipH = xfrm.getAttribute('flipH') === '1' || undefined;
+  const flipV = xfrm.getAttribute('flipV') === '1' || undefined;
+  return { x, y, cx, cy, rot, flipH, flipV };
 }
 
 interface PlaceholderInfo {
@@ -1069,7 +1122,15 @@ function parseTableNode(
 
 interface CoordTransform {
   // Maps raw EMU coords in current coordinate space -> slide % (0..100)
-  toPercent: (box: RawBox) => { x: number; y: number; w: number; h: number; rotation?: number };
+  toPercent: (box: RawBox) => {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    rotation?: number;
+    flipH?: boolean;
+    flipV?: boolean;
+  };
 }
 
 function makeRootTransform(slideCx: number, slideCy: number): CoordTransform {
@@ -1080,6 +1141,8 @@ function makeRootTransform(slideCx: number, slideCy: number): CoordTransform {
       w: (b.cx / slideCx) * 100,
       h: (b.cy / slideCy) * 100,
       rotation: b.rot,
+      flipH: b.flipH,
+      flipV: b.flipV,
     }),
   };
 }
@@ -1102,6 +1165,8 @@ function makeGroupTransform(
       w: (b.cx / safeCx) * gPct.w,
       h: (b.cy / safeCy) * gPct.h,
       rotation: b.rot,
+      flipH: b.flipH,
+      flipV: b.flipV,
     }),
   };
 }
@@ -1292,8 +1357,8 @@ async function walkContainerNodes(
       continue;
     }
 
-    // 4. Shapes & TextBoxes (p:sp)
-    if (tag === 'sp') {
+    // 4. Shapes, Connectors & TextBoxes (p:sp, p:cxnSp)
+    if (tag === 'sp' || tag === 'cxnSp') {
       const phEl = child.getElementsByTagNameNS('*', 'ph')[0];
       if (skipPlaceholders && phEl) continue;
 
@@ -1306,18 +1371,68 @@ async function walkContainerNodes(
       if (!rawBox) continue;
       const pctBox = transform.toPercent(rawBox);
 
-      const spPr = Array.from(child.children).find((c) => c.localName === 'spPr');
-      const noFill = spPr?.getElementsByTagNameNS('*', 'noFill').length ? true : false;
-      const fillColor = noFill
-        ? undefined
-        : extractColorFromNode(spPr?.getElementsByTagNameNS('*', 'solidFill')[0], theme);
-      const ln = spPr?.getElementsByTagNameNS('*', 'ln')[0];
-      const strokeColor = ln
-        ? extractColorFromNode(ln.getElementsByTagNameNS('*', 'solidFill')[0], theme)
+      const spPr = getDirectChild(child, 'spPr');
+      const styleEl = getDirectChild(child, 'style');
+
+      // IMPORTANT: Check ONLY direct fill children of <p:spPr> so <a:ln><a:noFill/> never wipes shape fill!
+      const directNoFill = Boolean(getDirectChild(spPr, 'noFill'));
+      const directGradFill = getDirectChild(spPr, 'gradFill');
+      let fillColor: string | undefined;
+      let fillGradient: string | undefined;
+
+      if (!directNoFill) {
+        if (directGradFill) {
+          const g = buildCssGradient(directGradFill, theme);
+          fillColor = g.fallbackColor;
+          fillGradient = g.gradient;
+        } else {
+          fillColor = extractFillColorFromSpPr(spPr, theme);
+        }
+        // Fallback to <p:style>/<a:fillRef idx="1+"> when spPr doesn't specify explicit fill or noFill!
+        if (!fillColor && !fillGradient && styleEl && tag === 'sp') {
+          const fillRef = getDirectChild(styleEl, 'fillRef');
+          const fillIdx = parseInt(fillRef?.getAttribute('idx') ?? '0', 10);
+          if (fillRef && fillIdx > 0) {
+            fillColor = extractColorFromNode(fillRef, theme);
+          }
+        }
+      }
+
+      // Stroke: check direct <a:ln> first (respecting <a:ln><a:noFill/>), then fallback to <p:style>/<a:lnRef>
+      const directLn = getDirectChild(spPr, 'ln');
+      let strokeColor: string | undefined;
+      let strokeWidth: number | undefined;
+      if (directLn) {
+        if (!getDirectChild(directLn, 'noFill')) {
+          strokeColor = extractStrokeColorFromSpPr(spPr, theme);
+          const wAttr = directLn.getAttribute('w');
+          if (wAttr) strokeWidth = Math.max(1, Math.round(parseInt(wAttr, 10) / 12700));
+        }
+      } else if (styleEl) {
+        const lnRef = getDirectChild(styleEl, 'lnRef');
+        const lnIdx = parseInt(lnRef?.getAttribute('idx') ?? '0', 10);
+        if (lnRef && lnIdx > 0 && tag === 'cxnSp') {
+          strokeColor = extractColorFromNode(lnRef, theme);
+        }
+      }
+
+      // Extract preset geometry (prstGeom: rect, rtTriangle, snip2DiagRect, ellipse, roundRect, line, etc.)
+      const prstGeom = getDirectChild(spPr, 'prstGeom');
+      const shapeType = prstGeom?.getAttribute('prst') || (tag === 'cxnSp' ? 'line' : undefined);
+      const avLst = getDirectChild(prstGeom, 'avLst');
+      const shapeAdjusts = avLst
+        ? Array.from(avLst.children)
+            .filter((g) => g.localName === 'gd')
+            .map((g) => {
+              const fmla = g.getAttribute('fmla') ?? '';
+              const m = /val\s+(-?\d+)/.exec(fmla);
+              return m ? parseInt(m[1], 10) / 100000 : NaN;
+            })
+            .filter((v) => !Number.isNaN(v))
         : undefined;
 
       // Also check blipFill inside shape! (PowerPoint often fills a shape with an image!)
-      const shapeBlipFill = spPr?.getElementsByTagNameNS('*', 'blipFill')[0];
+      const shapeBlipFill = getDirectChild(spPr, 'blipFill');
       if (shapeBlipFill) {
         const blip = shapeBlipFill.getElementsByTagNameNS('*', 'blip')[0];
         const src = await readImageFromRel(zip, rels, getRelAttr(blip, 'embed'));
@@ -1332,7 +1447,7 @@ async function walkContainerNodes(
         }
       }
 
-      const txBody = Array.from(child.children).find((c) => c.localName === 'txBody');
+      const txBody = getDirectChild(child, 'txBody');
       const paragraphs: SlideTextParagraph[] = [];
 
       if (txBody) {
@@ -1460,8 +1575,12 @@ async function walkContainerNodes(
             id: crypto.randomUUID(),
             kind: 'text',
             ...pctBox,
+            shapeType,
+            shapeAdjusts: shapeAdjusts && shapeAdjusts.length > 0 ? shapeAdjusts : undefined,
             fillColor,
+            fillGradient,
             strokeColor,
+            strokeWidth,
             valign,
             paragraphs,
           });
@@ -1469,13 +1588,17 @@ async function walkContainerNodes(
         }
       }
 
-      if (fillColor || strokeColor) {
+      if (fillColor || fillGradient || strokeColor) {
         elements.push({
           id: crypto.randomUUID(),
           kind: 'shape',
           ...pctBox,
+          shapeType,
+          shapeAdjusts: shapeAdjusts && shapeAdjusts.length > 0 ? shapeAdjusts : undefined,
           fillColor,
+          fillGradient,
           strokeColor,
+          strokeWidth,
         });
       }
     }

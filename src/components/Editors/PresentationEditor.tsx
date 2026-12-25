@@ -388,6 +388,144 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
   );
 };
 
+// Renders PowerPoint OOXML preset geometries (rtTriangle, snip2DiagRect, ellipse, roundRect, line, etc.)
+// with aspect-accurate vector SVG paths!
+const SlideShapeSvg: React.FC<{
+  el: SlideElement;
+  slideWidth: number;
+  slideHeight: number;
+}> = ({ el, slideWidth, slideHeight }) => {
+  const pxW = Math.max(1, (el.w / 100) * slideWidth);
+  const pxH = Math.max(1, (el.h / 100) * slideHeight);
+  const minDim = Math.min(pxW, pxH);
+  const fill = el.fillColor || 'none';
+  const hasExplicitStroke = Boolean(el.strokeColor);
+  // Subtle same-color 0.75px stroke eliminates hairline subpixel gaps between touching PowerPoint polygons
+  const stroke = el.strokeColor || (fill !== 'none' ? fill : 'none');
+  const sw = hasExplicitStroke ? (el.strokeWidth ?? 1.5) : (fill !== 'none' ? 0.75 : 0);
+  const st = el.shapeType || 'rect';
+  const adj = el.shapeAdjusts ?? [];
+
+  if (st === 'line') {
+    const isHorizontal = pxH <= 2 || pxW >= pxH * 5;
+    return (
+      <svg viewBox={`0 0 ${pxW} ${Math.max(2, pxH)}`} className="h-full w-full overflow-visible">
+        <line
+          x1={0}
+          y1={isHorizontal ? Math.max(1, pxH / 2) : 0}
+          x2={isHorizontal ? pxW : Math.max(1, pxW / 2)}
+          y2={isHorizontal ? Math.max(1, pxH / 2) : pxH}
+          stroke={stroke !== 'none' ? stroke : fill}
+          strokeWidth={Math.max(1, sw)}
+        />
+      </svg>
+    );
+  }
+
+  let shapeNode: React.ReactNode;
+  if (st === 'ellipse') {
+    shapeNode = (
+      <ellipse
+        cx={pxW / 2}
+        cy={pxH / 2}
+        rx={pxW / 2}
+        ry={pxH / 2}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={sw}
+      />
+    );
+  } else if (st === 'roundRect') {
+    const r = minDim * (adj[0] ?? 0.16667);
+    shapeNode = (
+      <rect x={0} y={0} width={pxW} height={pxH} rx={r} ry={r} fill={fill} stroke={stroke} strokeWidth={sw} />
+    );
+  } else if (st === 'rtTriangle') {
+    // ECMA-376 rtTriangle: (0,0) -> (w,h) -> (0,h)
+    shapeNode = (
+      <polygon points={`0,0 ${pxW},${pxH} 0,${pxH}`} fill={fill} stroke={stroke} strokeWidth={sw} />
+    );
+  } else if (st === 'triangle') {
+    const apex = pxW * (adj[0] ?? 0.5);
+    shapeNode = (
+      <polygon points={`${apex},0 ${pxW},${pxH} 0,${pxH}`} fill={fill} stroke={stroke} strokeWidth={sw} />
+    );
+  } else if (st === 'snip2DiagRect') {
+    // ECMA-376 snip2DiagRect: adj1 (default 0) = top-left & bottom-right; adj2 (default 1/6) = top-right & bottom-left
+    const c1 = minDim * (adj[0] ?? 0);
+    const c2 = minDim * (adj[1] ?? 0.16667);
+    const pts = [
+      `${c1},0`,
+      `${pxW - c2},0`,
+      `${pxW},${c2}`,
+      `${pxW},${pxH - c1}`,
+      `${pxW - c1},${pxH}`,
+      `${c2},${pxH}`,
+      `0,${pxH - c2}`,
+      `0,${c1}`,
+    ].join(' ');
+    shapeNode = <polygon points={pts} fill={fill} stroke={stroke} strokeWidth={sw} />;
+  } else if (st === 'snip1Rect') {
+    const c = minDim * (adj[0] ?? 0.16667);
+    const pts = `0,0 ${pxW - c},0 ${pxW},${c} ${pxW},${pxH} 0,${pxH}`;
+    shapeNode = <polygon points={pts} fill={fill} stroke={stroke} strokeWidth={sw} />;
+  } else if (st === 'snip2SameRect') {
+    const c1 = minDim * (adj[0] ?? 0.16667);
+    const c2 = minDim * (adj[1] ?? 0);
+    const pts = `${c1},0 ${pxW - c1},0 ${pxW},${c1} ${pxW},${pxH - c2} ${pxW - c2},${pxH} ${c2},${pxH} 0,${pxH - c2} 0,${c1}`;
+    shapeNode = <polygon points={pts} fill={fill} stroke={stroke} strokeWidth={sw} />;
+  } else if (st === 'diamond') {
+    shapeNode = (
+      <polygon
+        points={`${pxW / 2},0 ${pxW},${pxH / 2} ${pxW / 2},${pxH} 0,${pxH / 2}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={sw}
+      />
+    );
+  } else if (st === 'parallelogram') {
+    const dx = minDim * (adj[0] ?? 0.25);
+    shapeNode = (
+      <polygon
+        points={`${dx},0 ${pxW},0 ${pxW - dx},${pxH} 0,${pxH}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={sw}
+      />
+    );
+  } else if (st === 'trapezoid') {
+    const dx = minDim * (adj[0] ?? 0.25);
+    shapeNode = (
+      <polygon
+        points={`${dx},0 ${pxW - dx},0 ${pxW},${pxH} 0,${pxH}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={sw}
+      />
+    );
+  } else if (st === 'rightArrow') {
+    const head = Math.min(pxW * 0.4, minDim * 0.5);
+    const shaftT = pxH * 0.25;
+    const shaftB = pxH * 0.75;
+    shapeNode = (
+      <polygon
+        points={`0,${shaftT} ${pxW - head},${shaftT} ${pxW - head},0 ${pxW},${pxH / 2} ${pxW - head},${pxH} ${pxW - head},${shaftB} 0,${shaftB}`}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={sw}
+      />
+    );
+  } else {
+    shapeNode = <rect x={0} y={0} width={pxW} height={pxH} fill={fill} stroke={stroke} strokeWidth={sw} />;
+  }
+
+  return (
+    <svg viewBox={`0 0 ${pxW} ${pxH}`} preserveAspectRatio="none" className="h-full w-full block">
+      {shapeNode}
+    </svg>
+  );
+};
+
 // Proportionally Scaled Visual Slide Stage (960px reference canvas scaled smoothly to any container!)
 const SlideCanvasStage: React.FC<{
   slide: SlideItem;
@@ -521,6 +659,14 @@ const SlideCanvasStage: React.FC<{
       >
         {slide.elements!.map((el) => {
           const isEditing = editable && !isThumbnail && editingElId === el.id;
+          const isVectorShape =
+            el.kind === 'shape' && Boolean(el.shapeType && el.shapeType !== 'rect');
+          const transforms: string[] = [];
+          if (el.rotation) transforms.push(`rotate(${el.rotation}deg)`);
+          if (el.flipH) transforms.push('scaleX(-1)');
+          if (el.flipV) transforms.push('scaleY(-1)');
+          const transformCss = transforms.length > 0 ? transforms.join(' ') : undefined;
+
           return (
             <div
               key={el.id}
@@ -528,11 +674,21 @@ const SlideCanvasStage: React.FC<{
               style={{
                 left: `${el.x}%`,
                 top: `${el.y}%`,
-                width: `${el.w}%`,
-                height: `${el.h}%`,
-                backgroundColor: el.kind === 'shape' || el.kind === 'text' ? el.fillColor : undefined,
-                border: el.strokeColor ? `1.5px solid ${el.strokeColor}` : undefined,
-                transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+                width: el.shapeType === 'line' && el.w === 0 ? '2px' : `${el.w}%`,
+                height: el.shapeType === 'line' && el.h === 0 ? '2px' : `${el.h}%`,
+                backgroundColor:
+                  !isVectorShape && (el.kind === 'shape' || el.kind === 'text')
+                    ? el.fillColor
+                    : undefined,
+                backgroundImage:
+                  !isVectorShape && (el.kind === 'shape' || el.kind === 'text')
+                    ? el.fillGradient
+                    : undefined,
+                border:
+                  !isVectorShape && el.strokeColor
+                    ? `${el.strokeWidth ?? 1.5}px solid ${el.strokeColor}`
+                    : undefined,
+                transform: transformCss,
               }}
               onClick={(e) => {
                 if (editable && !isThumbnail && el.kind === 'text') {
@@ -553,6 +709,10 @@ const SlideCanvasStage: React.FC<{
                 >
                   <X size={13} />
                 </button>
+              )}
+
+              {isVectorShape && (
+                <SlideShapeSvg el={el} slideWidth={slideWidth} slideHeight={slideHeight} />
               )}
 
               {el.kind === 'image' && el.src && (
