@@ -185,11 +185,27 @@ export type MainViewMode =
 
 export type SidebarSection = 'all' | 'favorites' | 'trash' | 'tag';
 
+export interface SpreadsheetCellStyle {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  bgColor?: string;
+  align?: 'left' | 'center' | 'right';
+  numFmt?: 'general' | 'number' | 'currency_try' | 'currency_usd' | 'percent';
+}
+
+export interface SpreadsheetSheet {
+  name: string;
+  rows: string[][];
+  styles?: Record<string, SpreadsheetCellStyle>; // key: "r:c"
+  colWidths?: Record<number, number>;
+  freezeHeader?: boolean;
+  condFormat?: 'none' | 'posNeg' | 'heat';
+}
+
 export interface SpreadsheetData {
-  sheets: {
-    name: string;
-    rows: string[][];
-  }[];
+  sheets: SpreadsheetSheet[];
   activeSheet: number;
 }
 
@@ -287,6 +303,7 @@ export interface SlideItem {
   bgGradient?: string;
   textColor: string;
   imageDataUrl?: string;
+  transition?: 'none' | 'fade' | 'slide' | 'zoom';
   elements?: SlideElement[];
 }
 

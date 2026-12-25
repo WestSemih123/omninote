@@ -7,10 +7,30 @@ import {
   Download,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   X,
   Image as ImageIcon,
   Type,
   Table2,
+  Shapes,
+  BarChart3,
+  Copy,
+  Undo2,
+  Redo2,
+  Bold,
+  Italic,
+  Underline,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Layers,
+  RotateCw,
+  Clock,
+  FileText,
+  Sparkles,
+  LayoutTemplate,
+  List,
 } from 'lucide-react';
 import { db } from '../../db/database';
 import type {
@@ -527,12 +547,15 @@ const SlideShapeSvg: React.FC<{
 };
 
 // Proportionally Scaled Visual Slide Stage (960px reference canvas scaled smoothly to any container!)
+// Supports direct drag-to-move, corner resize handle, selection outline, and double-click text editing!
 const SlideCanvasStage: React.FC<{
   slide: SlideItem;
   slideWidth: number;
   slideHeight: number;
   editable?: boolean;
   isThumbnail?: boolean;
+  selectedElId?: string | null;
+  onSelectElement?: (elId: string | null) => void;
   onUpdateElement?: (elId: string, patch: Partial<SlideElement>) => void;
   onDeleteElement?: (elId: string) => void;
   onUpdateSimple?: (patch: Partial<SlideItem>) => void;
@@ -542,6 +565,8 @@ const SlideCanvasStage: React.FC<{
   slideHeight,
   editable = false,
   isThumbnail = false,
+  selectedElId = null,
+  onSelectElement,
   onUpdateElement,
   onDeleteElement,
   onUpdateSimple,
@@ -562,6 +587,57 @@ const SlideCanvasStage: React.FC<{
     ro.observe(el);
     return () => ro.disconnect();
   }, [slideWidth]);
+
+  useEffect(() => {
+    setEditingElId(null);
+  }, [slide.id]);
+
+  const startDrag = (
+    e: React.MouseEvent,
+    el: SlideElement,
+    mode: 'move' | 'resize'
+  ) => {
+    if (!editable || isThumbnail || editingElId === el.id) return;
+    e.stopPropagation();
+    onSelectElement?.(el.id);
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = el.x;
+    const origY = el.y;
+    const origW = el.w;
+    const origH = el.h;
+    const canvasPxW = slideWidth * scale;
+    const canvasPxH = slideHeight * scale;
+    let moved = false;
+
+    const onMove = (me: MouseEvent) => {
+      const dxPct = ((me.clientX - startClientX) / Math.max(1, canvasPxW)) * 100;
+      const dyPct = ((me.clientY - startClientY) / Math.max(1, canvasPxH)) * 100;
+      if (Math.abs(me.clientX - startClientX) > 3 || Math.abs(me.clientY - startClientY) > 3) {
+        moved = true;
+      }
+      if (!moved) return;
+      if (mode === 'move') {
+        onUpdateElement?.(el.id, {
+          x: Number(Math.max(-20, Math.min(95, origX + dxPct)).toFixed(2)),
+          y: Number(Math.max(-20, Math.min(95, origY + dyPct)).toFixed(2)),
+        });
+      } else {
+        onUpdateElement?.(el.id, {
+          w: Number(Math.max(4, Math.min(120, origW + dxPct)).toFixed(2)),
+          h: Number(Math.max(3, Math.min(120, origH + dyPct)).toFixed(2)),
+        });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const hasRichElements = Array.isArray(slide.elements) && slide.elements.length > 0;
   const aspectRatio = slideWidth / Math.max(1, slideHeight);
@@ -655,10 +731,14 @@ const SlideCanvasStage: React.FC<{
           fontFamily: "'Inter', Arial, Helvetica, sans-serif",
         }}
         className="relative overflow-hidden select-none"
-        onClick={() => setEditingElId(null)}
+        onClick={() => {
+          setEditingElId(null);
+          onSelectElement?.(null);
+        }}
       >
         {slide.elements!.map((el) => {
           const isEditing = editable && !isThumbnail && editingElId === el.id;
+          const isSelected = editable && !isThumbnail && selectedElId === el.id;
           const isVectorShape =
             el.kind === 'shape' && Boolean(el.shapeType && el.shapeType !== 'rect');
           const transforms: string[] = [];
@@ -688,9 +768,19 @@ const SlideCanvasStage: React.FC<{
                   !isVectorShape && el.strokeColor
                     ? `${el.strokeWidth ?? 1.5}px solid ${el.strokeColor}`
                     : undefined,
+                outline: isSelected ? '2px solid #3b82f6' : undefined,
+                outlineOffset: isSelected ? '2px' : undefined,
+                cursor: editable && !isThumbnail && !isEditing ? 'move' : undefined,
                 transform: transformCss,
               }}
+              onMouseDown={(e) => startDrag(e, el, 'move')}
               onClick={(e) => {
+                if (editable && !isThumbnail) {
+                  e.stopPropagation();
+                  onSelectElement?.(el.id);
+                }
+              }}
+              onDoubleClick={(e) => {
                 if (editable && !isThumbnail && el.kind === 'text') {
                   e.stopPropagation();
                   setEditingElId(el.id);
@@ -700,6 +790,7 @@ const SlideCanvasStage: React.FC<{
               {editable && !isThumbnail && (
                 <button
                   type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDeleteElement?.(el.id);
@@ -709,6 +800,15 @@ const SlideCanvasStage: React.FC<{
                 >
                   <X size={13} />
                 </button>
+              )}
+
+              {/* Bottom-Right Resize Handle when selected */}
+              {isSelected && !isEditing && (
+                <div
+                  onMouseDown={(e) => startDrag(e, el, 'resize')}
+                  title="Boyutlandırmak için sürükle"
+                  className="absolute -bottom-1.5 -right-1.5 z-30 h-3.5 w-3.5 rounded-sm border-2 border-white bg-blue-500 shadow cursor-nwse-resize"
+                />
               )}
 
               {isVectorShape && (
@@ -903,37 +1003,134 @@ interface PresentationEditorProps {
   note: Note;
 }
 
+const SHAPE_LIBRARY = [
+  { id: 'rect', label: 'Dikdörtgen' },
+  { id: 'roundRect', label: 'Yuvarlatılmış Kutu' },
+  { id: 'ellipse', label: 'Elips / Daire' },
+  { id: 'triangle', label: 'Üçgen' },
+  { id: 'rtTriangle', label: 'Dik Üçgen' },
+  { id: 'diamond', label: 'Baklava' },
+  { id: 'parallelogram', label: 'Paralelkenar' },
+  { id: 'rightArrow', label: 'Sağ Ok' },
+  { id: 'line', label: 'Çizgi' },
+] as const;
+
+type SlideLayoutPreset = 'title' | 'titleContent' | 'twoCol' | 'blank';
+
+function buildLayoutElements(layout: SlideLayoutPreset, textColor: string): SlideElement[] {
+  const mkText = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    text: string,
+    fontSize: number,
+    bold: boolean,
+    align: 'left' | 'center' | 'right' = 'left',
+    bullet = false
+  ): SlideElement => ({
+    id: crypto.randomUUID(),
+    kind: 'text',
+    x,
+    y,
+    w,
+    h,
+    paragraphs: [
+      {
+        text,
+        fontSize,
+        bold,
+        color: textColor,
+        align,
+        bullet,
+        runs: [{ text, fontSize, bold, color: textColor }],
+      },
+    ],
+  });
+
+  if (layout === 'title') {
+    return [
+      mkText(8, 30, 84, 18, 'Sunum Başlığı', 36, true, 'center'),
+      mkText(14, 52, 72, 16, 'Alt başlık veya konuşmacı bilgisi', 20, false, 'center'),
+    ];
+  }
+  if (layout === 'titleContent') {
+    return [
+      mkText(6, 7, 88, 14, 'Slayt Başlığı', 28, true, 'left'),
+      mkText(6, 25, 88, 60, 'İçerik maddesini buraya yaz', 18, false, 'left', true),
+    ];
+  }
+  if (layout === 'twoCol') {
+    return [
+      mkText(6, 7, 88, 14, 'Karşılaştırma / İki Sütun', 28, true, 'left'),
+      mkText(6, 25, 42, 60, 'Sol sütun içeriği', 17, false, 'left', true),
+      mkText(52, 25, 42, 60, 'Sağ sütun içeriği', 17, false, 'left', true),
+    ];
+  }
+  return [];
+}
+
 export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) => {
   const [data, setData] = useState<PresentationData>(() => parsePres(note.content));
   const [activeIdx, setActiveIdx] = useState(0);
+  const [selectedElId, setSelectedElId] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
+  const [showPresenterNotes, setShowPresenterNotes] = useState(false);
+  const [laserMode, setLaserMode] = useState(false);
+  const [presentSeconds, setPresentSeconds] = useState(0);
+
+  const [history, setHistory] = useState<PresentationData[]>([]);
+  const [redoStack, setRedoStack] = useState<PresentationData[]>([]);
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [editingChartElId, setEditingChartElId] = useState<string | null>(null);
 
   useEffect(() => {
     setData(parsePres(note.content));
     setActiveIdx(0);
+    setSelectedElId(null);
+    setHistory([]);
+    setRedoStack([]);
   }, [note.id]);
 
   useEffect(() => {
-    if (!presenting) return;
+    if (!presenting) {
+      setPresentSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => setPresentSeconds((s) => s + 1), 1000);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setPresenting(false);
       if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
         setActiveIdx((i) => Math.min(data.slides.length - 1, i + 1));
       }
       if (e.key === 'ArrowLeft') {
+        e.preventDefault();
         setActiveIdx((i) => Math.max(0, i - 1));
+      }
+      if (e.key.toLowerCase() === 'n') {
+        setShowPresenterNotes((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [presenting, data.slides.length]);
 
   const slide = data.slides[activeIdx] ?? data.slides[0];
   const slideWidth = data.slideWidth ?? 960;
   const slideHeight = data.slideHeight ?? 540;
   const aspectRatio = slideWidth / Math.max(1, slideHeight);
+  const selectedEl = (slide.elements ?? []).find((el) => el.id === selectedElId) ?? null;
 
-  const persist = async (next: PresentationData) => {
+  const persist = async (next: PresentationData, recordHistory = true) => {
+    if (recordHistory) {
+      setHistory((h) => [...h.slice(-24), data]);
+      setRedoStack([]);
+    }
     setData(next);
     const plain = next.slides.map((s) => `${s.title} ${s.body}`).join(' ');
     await db.notes.update(note.id, {
@@ -943,19 +1140,102 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
     });
   };
 
-  const updateSlide = (patch: Partial<SlideItem>) => {
+  const handleUndo = () => {
+    if (history.length === 0) return;
+    const prev = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    setRedoStack((r) => [...r, data]);
+    void persist(prev, false);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setHistory((h) => [...h, data]);
+    void persist(next, false);
+  };
+
+  const updateSlide = (patch: Partial<SlideItem>, recordHistory = true) => {
     const nextSlides = data.slides.map((s, i) => (i === activeIdx ? { ...s, ...patch } : s));
-    void persist({ ...data, slides: nextSlides });
+    void persist({ ...data, slides: nextSlides }, recordHistory);
+  };
+
+  const ensureRichElements = (): SlideElement[] => {
+    if (slide.elements && slide.elements.length > 0) return slide.elements;
+    const seeded: SlideElement[] = [];
+    if (slide.title) {
+      seeded.push({
+        id: crypto.randomUUID(),
+        kind: 'text',
+        x: 6,
+        y: 8,
+        w: 88,
+        h: 16,
+        paragraphs: [
+          {
+            text: slide.title,
+            fontSize: 30,
+            bold: true,
+            color: slide.textColor,
+            runs: [{ text: slide.title, fontSize: 30, bold: true, color: slide.textColor }],
+          },
+        ],
+      });
+    }
+    if (slide.body) {
+      seeded.push({
+        id: crypto.randomUUID(),
+        kind: 'text',
+        x: 6,
+        y: 28,
+        w: 88,
+        h: 56,
+        paragraphs: slide.body.split('\n').map((line) => ({
+          text: line.replace(/^•\s*/, ''),
+          bullet: line.startsWith('• '),
+          fontSize: 18,
+          color: slide.textColor,
+          runs: [{ text: line.replace(/^•\s*/, ''), fontSize: 18, color: slide.textColor }],
+        })),
+      });
+    }
+    return seeded;
   };
 
   const updateElement = (elId: string, patch: Partial<SlideElement>) => {
     const nextEls = (slide.elements ?? []).map((el) => (el.id === elId ? { ...el, ...patch } : el));
-    updateSlide({ elements: nextEls });
+    updateSlide({ elements: nextEls }, false);
   };
 
   const deleteElement = (elId: string) => {
     const nextEls = (slide.elements ?? []).filter((el) => el.id !== elId);
+    if (selectedElId === elId) setSelectedElId(null);
     updateSlide({ elements: nextEls });
+  };
+
+  const duplicateSelectedElement = () => {
+    if (!selectedEl) return;
+    const clone: SlideElement = {
+      ...JSON.parse(JSON.stringify(selectedEl)),
+      id: crypto.randomUUID(),
+      x: Math.min(85, selectedEl.x + 3),
+      y: Math.min(85, selectedEl.y + 3),
+    };
+    updateSlide({ elements: [...(slide.elements ?? []), clone] });
+    setSelectedElId(clone.id);
+  };
+
+  const moveElementLayer = (dir: 'up' | 'down') => {
+    if (!selectedElId || !slide.elements) return;
+    const idx = slide.elements.findIndex((e) => e.id === selectedElId);
+    if (idx === -1) return;
+    const targetIdx = dir === 'up' ? Math.min(slide.elements.length - 1, idx + 1) : Math.max(0, idx - 1);
+    if (targetIdx === idx) return;
+    const copy = [...slide.elements];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(targetIdx, 0, item);
+    updateSlide({ elements: copy });
   };
 
   const addTextBox = () => {
@@ -968,15 +1248,59 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
       h: 22,
       paragraphs: [
         {
-          text: 'Yeni metin kutusu',
+          text: 'Yeni metin kutusu (düzenlemek için çift tıkla)',
           fontSize: 22,
           color: slide.textColor,
           bold: false,
-          runs: [{ text: 'Yeni metin kutusu', fontSize: 22, color: slide.textColor, bold: false }],
+          runs: [{ text: 'Yeni metin kutusu (düzenlemek için çift tıkla)', fontSize: 22, color: slide.textColor, bold: false }],
         },
       ],
     };
-    updateSlide({ elements: [...(slide.elements ?? []), el] });
+    updateSlide({ elements: [...ensureRichElements(), el] });
+    setSelectedElId(el.id);
+  };
+
+  const addShapeElement = (shapeType: string) => {
+    const isLine = shapeType === 'line';
+    const el: SlideElement = {
+      id: crypto.randomUUID(),
+      kind: 'shape',
+      shapeType,
+      x: 20,
+      y: 28,
+      w: isLine ? 45 : 26,
+      h: isLine ? 0 : 24,
+      fillColor: isLine ? undefined : '#4f46e5',
+      strokeColor: isLine ? slide.textColor : undefined,
+      strokeWidth: isLine ? 3 : 0,
+    };
+    updateSlide({ elements: [...ensureRichElements(), el] });
+    setSelectedElId(el.id);
+    setShapeMenuOpen(false);
+  };
+
+  const addChartElement = () => {
+    const el: SlideElement = {
+      id: crypto.randomUUID(),
+      kind: 'chart',
+      x: 10,
+      y: 20,
+      w: 80,
+      h: 64,
+      chart: {
+        chartType: 'bar',
+        title: 'Örnek Grafik',
+        categories: ['Q1', 'Q2', 'Q3', 'Q4'],
+        series: [
+          { name: 'Gelir', color: '#4f46e5', values: [42, 58, 65, 84] },
+          { name: 'Hedef', color: '#10b981', values: [38, 52, 60, 75] },
+        ],
+        showDataLabels: true,
+      },
+    };
+    updateSlide({ elements: [...ensureRichElements(), el] });
+    setSelectedElId(el.id);
+    setEditingChartElId(el.id);
   };
 
   const addTableElement = () => {
@@ -990,32 +1314,61 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
       colWidths: [40, 30, 30],
       tableRows: [
         [
-          { text: 'Sütun A', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
-          { text: 'Sütun B', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
-          { text: 'Sütun C', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
+          { text: 'Sütun A', bgColor: '#4f46e5', textColor: '#ffffff', bold: true, align: 'center' },
+          { text: 'Sütun B', bgColor: '#4f46e5', textColor: '#ffffff', bold: true, align: 'center' },
+          { text: 'Sütun C', bgColor: '#4f46e5', textColor: '#ffffff', bold: true, align: 'center' },
         ],
         [
-          { text: 'Veri 1', bgColor: '#e8cccc', textColor: '#111827', align: 'left' },
-          { text: '100', bgColor: '#e8cccc', textColor: '#111827', align: 'center' },
-          { text: '200', bgColor: '#e8cccc', textColor: '#111827', align: 'center' },
+          { text: 'Veri 1', bgColor: '#eef2ff', textColor: '#111827', align: 'left' },
+          { text: '100', bgColor: '#eef2ff', textColor: '#111827', align: 'center' },
+          { text: '200', bgColor: '#eef2ff', textColor: '#111827', align: 'center' },
         ],
       ],
     };
-    updateSlide({ elements: [...(slide.elements ?? []), el] });
+    updateSlide({ elements: [...ensureRichElements(), el] });
+    setSelectedElId(el.id);
   };
 
-  const addSlide = () => {
+  const addSlide = (layoutPreset: SlideLayoutPreset = 'titleContent') => {
+    const elements = buildLayoutElements(layoutPreset, slide.textColor);
     const newSlide: SlideItem = {
       id: crypto.randomUUID(),
       title: `Slayt ${data.slides.length + 1}`,
-      body: '• Yeni madde',
+      body: '',
       notes: '',
       bgColor: slide.bgColor,
       textColor: slide.textColor,
+      transition: slide.transition ?? 'fade',
+      elements: elements.length > 0 ? elements : undefined,
     };
     const nextSlides = [...data.slides, newSlide];
     void persist({ ...data, slides: nextSlides });
     setActiveIdx(nextSlides.length - 1);
+    setSelectedElId(null);
+    setLayoutMenuOpen(false);
+  };
+
+  const duplicateSlide = (idx: number) => {
+    const src = data.slides[idx];
+    if (!src) return;
+    const copy: SlideItem = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: crypto.randomUUID(),
+    };
+    const nextSlides = [...data.slides];
+    nextSlides.splice(idx + 1, 0, copy);
+    void persist({ ...data, slides: nextSlides });
+    setActiveIdx(idx + 1);
+  };
+
+  const moveSlide = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= data.slides.length) return;
+    const nextSlides = [...data.slides];
+    const [moved] = nextSlides.splice(idx, 1);
+    nextSlides.splice(target, 0, moved);
+    void persist({ ...data, slides: nextSlides });
+    setActiveIdx(target);
   };
 
   const deleteSlide = (idx: number) => {
@@ -1023,6 +1376,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
     const nextSlides = data.slides.filter((_, i) => i !== idx);
     void persist({ ...data, slides: nextSlides });
     setActiveIdx((i) => Math.min(i, nextSlides.length - 1));
+    setSelectedElId(null);
   };
 
   const handleAddSlideImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1031,24 +1385,45 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        if (slide.elements && slide.elements.length > 0) {
-          const el: SlideElement = {
-            id: crypto.randomUUID(),
-            kind: 'image',
-            x: 15,
-            y: 25,
-            w: 70,
-            h: 55,
-            src: reader.result,
-          };
-          updateSlide({ elements: [...slide.elements, el] });
-        } else {
-          updateSlide({ imageDataUrl: reader.result });
-        }
+        const el: SlideElement = {
+          id: crypto.randomUUID(),
+          kind: 'image',
+          x: 15,
+          y: 22,
+          w: 70,
+          h: 55,
+          src: reader.result,
+        };
+        updateSlide({ elements: [...ensureRichElements(), el] });
+        setSelectedElId(el.id);
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const patchSelectedTextStyle = (
+    patch: Partial<{ fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string; align: 'left' | 'center' | 'right'; bullet: boolean }>
+  ) => {
+    if (!selectedEl || selectedEl.kind !== 'text' || !selectedEl.paragraphs) return;
+    const updated = selectedEl.paragraphs.map((p) => ({
+      ...p,
+      fontSize: patch.fontSize ?? p.fontSize,
+      bold: patch.bold ?? p.bold,
+      italic: patch.italic ?? p.italic,
+      color: patch.color ?? p.color,
+      align: patch.align ?? p.align,
+      bullet: patch.bullet ?? p.bullet,
+      runs: (p.runs ?? [{ text: p.text }]).map((r) => ({
+        ...r,
+        fontSize: patch.fontSize ?? r.fontSize ?? p.fontSize,
+        bold: patch.bold ?? r.bold ?? p.bold,
+        italic: patch.italic ?? r.italic ?? p.italic,
+        underline: patch.underline ?? r.underline,
+        color: patch.color ?? r.color ?? p.color,
+      })),
+    }));
+    updateElement(selectedEl.id, { paragraphs: updated });
   };
 
   const handleExportPptx = async () => {
@@ -1072,6 +1447,56 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
 
           if (el.kind === 'image' && el.src) {
             pSlide.addImage({ data: el.src, x, y, w, h });
+          } else if (el.kind === 'shape') {
+            const shapeKind =
+              el.shapeType === 'ellipse'
+                ? pptx.ShapeType.ellipse
+                : el.shapeType === 'roundRect'
+                  ? pptx.ShapeType.roundRect
+                  : el.shapeType === 'triangle'
+                    ? pptx.ShapeType.triangle
+                    : el.shapeType === 'rtTriangle'
+                      ? pptx.ShapeType.rtTriangle
+                      : el.shapeType === 'diamond'
+                        ? pptx.ShapeType.diamond
+                        : el.shapeType === 'rightArrow'
+                          ? pptx.ShapeType.rightArrow
+                          : el.shapeType === 'line'
+                            ? pptx.ShapeType.line
+                            : pptx.ShapeType.rect;
+            pSlide.addShape(shapeKind, {
+              x,
+              y,
+              w: Math.max(0.05, w),
+              h: Math.max(0.05, h),
+              fill: el.fillColor ? { color: el.fillColor.replace('#', '') } : undefined,
+              line: el.strokeColor
+                ? { color: el.strokeColor.replace('#', ''), width: el.strokeWidth ?? 1.5 }
+                : undefined,
+              rotate: el.rotation,
+            });
+          } else if (el.kind === 'chart' && el.chart) {
+            const chartData = el.chart.series.map((ser) => ({
+              name: ser.name,
+              labels: el.chart!.categories,
+              values: ser.values,
+            }));
+            const cType =
+              el.chart.chartType === 'pie'
+                ? pptx.ChartType.pie
+                : el.chart.chartType === 'line'
+                  ? pptx.ChartType.line
+                  : pptx.ChartType.bar;
+            pSlide.addChart(cType, chartData, {
+              x,
+              y,
+              w,
+              h,
+              title: el.chart.title,
+              showTitle: Boolean(el.chart.title),
+              barGrouping: el.chart.chartType === 'stackedBar' ? 'stacked' : 'clustered',
+              chartColors: el.chart.series.map((ser) => ser.color.replace('#', '')),
+            });
           } else if (el.kind === 'text' && el.paragraphs) {
             const txt = el.paragraphs.map((p) => (p.bullet ? `• ${p.text}` : p.text)).join('\n');
             pSlide.addText(txt, {
@@ -1081,8 +1506,10 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
               h,
               fontSize: el.paragraphs[0]?.fontSize ?? 18,
               bold: el.paragraphs[0]?.bold,
+              italic: el.paragraphs[0]?.italic,
+              align: el.paragraphs[0]?.align || 'left',
               color: (el.paragraphs[0]?.color || s.textColor).replace('#', ''),
-              valign: 'top',
+              valign: el.valign || 'top',
             });
           } else if (el.kind === 'table' && el.tableRows) {
             const rows = el.tableRows.map((r) =>
@@ -1092,6 +1519,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
                   fill: c.bgColor ? { color: c.bgColor.replace('#', '') } : undefined,
                   color: c.textColor ? c.textColor.replace('#', '') : undefined,
                   bold: c.bold,
+                  align: c.align,
                 },
               }))
             );
@@ -1100,15 +1528,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
         }
       } else {
         const textHex = s.textColor.replace('#', '');
-        pSlide.addText(s.title, {
-          x: 0.7,
-          y: 0.6,
-          w: 8.6,
-          h: 1.1,
-          fontSize: 32,
-          bold: true,
-          color: textHex,
-        });
+        pSlide.addText(s.title, { x: 0.7, y: 0.6, w: 8.6, h: 1.1, fontSize: 32, bold: true, color: textHex });
         pSlide.addText(s.body, {
           x: 0.7,
           y: 1.9,
@@ -1127,55 +1547,121 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
     await pptx.writeFile({ fileName: `${note.title || 'sunum'}.pptx` });
   };
 
+  const editingChartEl = editingChartElId
+    ? (slide.elements ?? []).find((e) => e.id === editingChartElId && e.kind === 'chart')
+    : null;
+
+  const transitionAnimClass =
+    slide.transition === 'fade'
+      ? 'animate-fade-in'
+      : slide.transition === 'zoom'
+        ? 'animate-scale-in'
+        : '';
+
+  const formatTimer = (secs: number) =>
+    `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      {/* Toolbar */}
+      {/* Main Ribbon Toolbar */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs"
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs"
         style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={addSlide}
-            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border)' }}
-          >
-            <Plus size={13} /> Yeni Slayt
-          </button>
+          {/* Undo / Redo */}
+          <button type="button" title="Geri Al" disabled={history.length === 0} onClick={handleUndo} className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"><Undo2 size={13} /></button>
+          <button type="button" title="İleri Al" disabled={redoStack.length === 0} onClick={handleRedo} className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] disabled:opacity-35 cursor-pointer"><Redo2 size={13} /></button>
 
-          <button
-            type="button"
-            onClick={addTextBox}
-            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border)' }}
-          >
+          {/* Add Slide with Layout Picker */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setLayoutMenuOpen((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <Plus size={13} /> Yeni Slayt
+            </button>
+            {layoutMenuOpen && (
+              <div
+                className="absolute left-0 top-8 z-30 w-44 rounded-xl border p-1.5 shadow-xl text-xs"
+                style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+              >
+                {(
+                  [
+                    { id: 'title', label: 'Başlık Slaytı' },
+                    { id: 'titleContent', label: 'Başlık + İçerik' },
+                    { id: 'twoCol', label: 'İki Sütun' },
+                    { id: 'blank', label: 'Boş Slayt' },
+                  ] as { id: SlideLayoutPreset; label: string }[]
+                ).map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => addSlide(l.id)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    <LayoutTemplate size={12} /> {l.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button type="button" onClick={addTextBox} className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}>
             <Type size={13} /> Metin
           </button>
 
-          <button
-            type="button"
-            onClick={addTableElement}
-            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border)' }}
-          >
+          {/* Shapes Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShapeMenuOpen((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: 'var(--border)' }}
+            >
+              <Shapes size={13} /> Şekil
+            </button>
+            {shapeMenuOpen && (
+              <div
+                className="absolute left-0 top-8 z-30 w-44 rounded-xl border p-1.5 shadow-xl text-xs"
+                style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+              >
+                {SHAPE_LIBRARY.map((sh) => (
+                  <button
+                    key={sh.id}
+                    type="button"
+                    onClick={() => addShapeElement(sh.id)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                  >
+                    {sh.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button type="button" onClick={addTableElement} className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}>
             <Table2 size={13} /> Tablo
           </button>
 
-          <label
-            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border)' }}
-          >
+          <button type="button" onClick={addChartElement} className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}>
+            <BarChart3 size={13} /> Grafik
+          </button>
+
+          <label className="inline-flex h-7 items-center gap-1 rounded-lg border px-2 font-medium hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}>
             <ImageIcon size={13} /> Görsel
             <input type="file" accept="image/*" className="hidden" onChange={handleAddSlideImage} />
           </label>
 
+          {/* Background Presets + Custom Color */}
           <div className="ml-1 flex items-center gap-1">
             {SLIDE_BG_PRESETS.map((p, idx) => (
               <button
                 key={idx}
                 type="button"
-                onClick={() => updateSlide({ bgColor: p.bg, textColor: p.text })}
+                onClick={() => updateSlide({ bgColor: p.bg, bgGradient: undefined, textColor: p.text })}
                 className="h-5 w-5 rounded-full border cursor-pointer"
                 style={{
                   backgroundColor: p.bg,
@@ -1183,14 +1669,55 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
                 }}
               />
             ))}
+            <input
+              type="color"
+              title="Özel Arka Plan Rengi"
+              value={slide.bgColor}
+              onChange={(e) => updateSlide({ bgColor: e.target.value, bgGradient: undefined })}
+              className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+            />
           </div>
+
+          {/* Aspect Ratio & Transition */}
+          <select
+            aria-label="Slayt Oranı"
+            title="Slayt Boyutu"
+            value={slideHeight === 720 ? '4:3' : '16:9'}
+            onChange={(e) =>
+              void persist({
+                ...data,
+                slideWidth: 960,
+                slideHeight: e.target.value === '4:3' ? 720 : 540,
+              })
+            }
+            className="h-7 rounded-lg border px-1.5 text-[11px] outline-none cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+          >
+            <option value="16:9">16:9</option>
+            <option value="4:3">4:3</option>
+          </select>
+
+          <select
+            aria-label="Slayt Geçişi"
+            title="Geçiş Efekti"
+            value={slide.transition || 'none'}
+            onChange={(e) =>
+              updateSlide({ transition: e.target.value as SlideItem['transition'] })
+            }
+            className="h-7 rounded-lg border px-1.5 text-[11px] outline-none cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+          >
+            <option value="none">Geçiş: Yok</option>
+            <option value="fade">Geçiş: Solma</option>
+            <option value="zoom">Geçiş: Yakınlaşma</option>
+          </select>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setPresenting(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border px-3 font-semibold hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
           >
             <Play size={13} /> Sunumu Başlat
@@ -1198,13 +1725,126 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
           <button
             type="button"
             onClick={() => void handleExportPptx()}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-semibold cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg px-3 font-semibold cursor-pointer"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
           >
             <Download size={13} /> PowerPoint (.pptx) İndir
           </button>
         </div>
       </div>
+
+      {/* Contextual Element Inspector Bar (appears when any element is selected!) */}
+      {selectedEl && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
+          style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md px-2 py-0.5 text-[10px] font-bold uppercase" style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}>
+              {selectedEl.kind === 'text' ? 'Metin' : selectedEl.kind === 'shape' ? 'Şekil' : selectedEl.kind === 'table' ? 'Tablo' : selectedEl.kind === 'chart' ? 'Grafik' : 'Görsel'}
+            </span>
+
+            {selectedEl.kind === 'text' && selectedEl.paragraphs && (() => {
+              const p0 = selectedEl.paragraphs[0];
+              const fs = p0?.fontSize ?? 18;
+              return (
+                <>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ fontSize: Math.max(10, fs - 2) })} className="rounded border px-1.5 py-0.5 cursor-pointer" style={{ borderColor: 'var(--border)' }}>A-</button>
+                  <span className="font-mono text-[11px]">{fs}pt</span>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ fontSize: Math.min(72, fs + 2) })} className="rounded border px-1.5 py-0.5 cursor-pointer" style={{ borderColor: 'var(--border)' }}>A+</button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ bold: !p0?.bold })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: p0?.bold ? 'var(--accent)' : 'var(--border)' }}><Bold size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ italic: !p0?.italic })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: p0?.italic ? 'var(--accent)' : 'var(--border)' }}><Italic size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ underline: !p0?.runs?.[0]?.underline })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: 'var(--border)' }}><Underline size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ align: 'left' })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: 'var(--border)' }}><AlignLeft size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ align: 'center' })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: 'var(--border)' }}><AlignCenter size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ align: 'right' })} className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: 'var(--border)' }}><AlignRight size={12} /></button>
+                  <button type="button" onClick={() => patchSelectedTextStyle({ bullet: !p0?.bullet })} title="Madde İşareti" className="flex h-6 w-6 items-center justify-center rounded border cursor-pointer" style={{ borderColor: p0?.bullet ? 'var(--accent)' : 'var(--border)' }}><List size={12} /></button>
+                  <label className="flex items-center gap-1 text-[11px] cursor-pointer">
+                    Renk
+                    <input type="color" value={p0?.color || slide.textColor} onChange={(e) => patchSelectedTextStyle({ color: e.target.value })} className="h-5 w-5 border-0 bg-transparent cursor-pointer" />
+                  </label>
+                </>
+              );
+            })()}
+
+            {selectedEl.kind === 'shape' && (
+              <>
+                <label className="flex items-center gap-1 text-[11px] cursor-pointer">
+                  Dolgu
+                  <input type="color" value={selectedEl.fillColor || '#4f46e5'} onChange={(e) => updateElement(selectedEl.id, { fillColor: e.target.value })} className="h-5 w-5 border-0 bg-transparent cursor-pointer" />
+                </label>
+                <label className="flex items-center gap-1 text-[11px] cursor-pointer">
+                  Kenar
+                  <input type="color" value={selectedEl.strokeColor || '#000000'} onChange={(e) => updateElement(selectedEl.id, { strokeColor: e.target.value, strokeWidth: selectedEl.strokeWidth || 2 })} className="h-5 w-5 border-0 bg-transparent cursor-pointer" />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => updateElement(selectedEl.id, { rotation: ((selectedEl.rotation ?? 0) + 15) % 360 })}
+                  className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] cursor-pointer"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  <RotateCw size={11} /> {selectedEl.rotation ?? 0}°
+                </button>
+              </>
+            )}
+
+            {selectedEl.kind === 'table' && selectedEl.tableRows && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cols = selectedEl.tableRows![0]?.length ?? 3;
+                    const newRow = Array.from({ length: cols }, () => ({ text: '', bgColor: '#f8fafc', textColor: '#111827', align: 'center' as const }));
+                    updateElement(selectedEl.id, { tableRows: [...selectedEl.tableRows!, newRow] });
+                  }}
+                  className="rounded border px-2 py-0.5 text-[11px] cursor-pointer"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  + Satır
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRows = selectedEl.tableRows!.map((r, ri) => [
+                      ...r,
+                      {
+                        text: ri === 0 ? 'Yeni Sütun' : '',
+                        bgColor: ri === 0 ? r[0]?.bgColor || '#4f46e5' : r[0]?.bgColor || '#f8fafc',
+                        textColor: ri === 0 ? '#ffffff' : '#111827',
+                        bold: ri === 0,
+                        align: 'center' as const,
+                      },
+                    ]);
+                    updateElement(selectedEl.id, { tableRows: nextRows, colWidths: undefined });
+                  }}
+                  className="rounded border px-2 py-0.5 text-[11px] cursor-pointer"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  + Sütun
+                </button>
+              </>
+            )}
+
+            {selectedEl.kind === 'chart' && (
+              <button
+                type="button"
+                onClick={() => setEditingChartElId(selectedEl.id)}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                <BarChart3 size={12} /> Grafik Verisini Düzenle
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button type="button" title="Öne Getir" onClick={() => moveElementLayer('up')} className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}><Layers size={11} /> ↑</button>
+            <button type="button" title="Arkaya Gönder" onClick={() => moveElementLayer('down')} className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}><Layers size={11} /> ↓</button>
+            <button type="button" title="Çoğalt" onClick={duplicateSelectedElement} className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)' }}><Copy size={11} /> Çoğalt</button>
+            <button type="button" title="Sil" onClick={() => deleteElement(selectedEl.id)} className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer" style={{ borderColor: 'var(--border)', color: 'var(--danger)' }}><Trash2 size={11} /> Sil</button>
+          </div>
+        </div>
+      )}
 
       {/* Main Split: Visual Thumbnails + Slide Editor */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -1218,7 +1858,10 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
             return (
               <div
                 key={s.id}
-                onClick={() => setActiveIdx(idx)}
+                onClick={() => {
+                  setActiveIdx(idx);
+                  setSelectedElId(null);
+                }}
                 className="group relative rounded-xl p-1 cursor-pointer transition-all"
                 style={{
                   outline: active ? '2px solid var(--accent)' : '1px solid var(--border)',
@@ -1226,18 +1869,18 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
               >
                 <div className="mb-1 flex items-center justify-between px-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                   <span className="font-bold">Slayt {idx + 1}</span>
-                  {data.slides.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteSlide(idx);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 hover:text-[var(--danger)]"
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {idx > 0 && (
+                      <button type="button" title="Yukarı Taşı" onClick={(e) => { e.stopPropagation(); moveSlide(idx, -1); }} className="hover:text-[var(--accent)]"><ChevronUp size={11} /></button>
+                    )}
+                    {idx < data.slides.length - 1 && (
+                      <button type="button" title="Aşağı Taşı" onClick={(e) => { e.stopPropagation(); moveSlide(idx, 1); }} className="hover:text-[var(--accent)]"><ChevronDown size={11} /></button>
+                    )}
+                    <button type="button" title="Slaytı Çoğalt" onClick={(e) => { e.stopPropagation(); duplicateSlide(idx); }} className="hover:text-[var(--accent)]"><Copy size={10} /></button>
+                    {data.slides.length > 1 && (
+                      <button type="button" title="Slaytı Sil" onClick={(e) => { e.stopPropagation(); deleteSlide(idx); }} className="hover:text-[var(--danger)]"><Trash2 size={10} /></button>
+                    )}
+                  </div>
                 </div>
                 <SlideCanvasStage
                   slide={s}
@@ -1261,6 +1904,8 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
               slideWidth={slideWidth}
               slideHeight={slideHeight}
               editable
+              selectedElId={selectedElId}
+              onSelectElement={setSelectedElId}
               onUpdateElement={updateElement}
               onDeleteElement={deleteElement}
               onUpdateSimple={updateSlide}
@@ -1272,7 +1917,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
             <textarea
               rows={2}
               value={slide.notes}
-              onChange={(e) => updateSlide({ notes: e.target.value })}
+              onChange={(e) => updateSlide({ notes: e.target.value }, false)}
               placeholder="Konuşmacı notları..."
               className="w-full rounded-xl border p-3 text-xs outline-none"
               style={{
@@ -1285,24 +1930,214 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
         </div>
       </div>
 
-      {/* Fullscreen Slideshow Overlay */}
+      {/* Inline Chart Data Editor Modal */}
+      {editingChartEl && editingChartEl.chart && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setEditingChartElId(null)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border p-5 shadow-2xl space-y-4 text-xs"
+            style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold">
+                <BarChart3 size={16} style={{ color: 'var(--accent)' }} /> Grafik Verisi Düzenle
+              </div>
+              <button type="button" onClick={() => setEditingChartElId(null)} className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"><X size={15} /></button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-semibold">Başlık</span>
+                <input
+                  type="text"
+                  value={editingChartEl.chart.title || ''}
+                  onChange={(e) =>
+                    updateElement(editingChartEl.id, {
+                      chart: { ...editingChartEl.chart!, title: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border px-2.5 py-1.5"
+                  style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Grafik Tipi</span>
+                <select
+                  value={editingChartEl.chart.chartType}
+                  onChange={(e) =>
+                    updateElement(editingChartEl.id, {
+                      chart: { ...editingChartEl.chart!, chartType: e.target.value as SlideChartData['chartType'] },
+                    })
+                  }
+                  className="w-full rounded-lg border px-2.5 py-1.5"
+                  style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
+                >
+                  <option value="bar">Çubuk Grafik</option>
+                  <option value="stackedBar">Yığın Çubuk Grafik</option>
+                  <option value="line">Çizgi Grafik</option>
+                  <option value="pie">Pasta Grafik</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-semibold">Kategoriler (virgülle ayır)</span>
+              <input
+                type="text"
+                value={editingChartEl.chart.categories.join(', ')}
+                onChange={(e) => {
+                  const cats = e.target.value.split(',').map((s) => s.trim());
+                  updateElement(editingChartEl.id, {
+                    chart: { ...editingChartEl.chart!, categories: cats },
+                  });
+                }}
+                className="w-full rounded-lg border px-2.5 py-1.5"
+                style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
+              />
+            </label>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between font-semibold">
+                <span>Seriler</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextSeries = [
+                      ...editingChartEl.chart!.series,
+                      {
+                        name: `Seri ${editingChartEl.chart!.series.length + 1}`,
+                        color: '#f59e0b',
+                        values: editingChartEl.chart!.categories.map(() => 25),
+                      },
+                    ];
+                    updateElement(editingChartEl.id, {
+                      chart: { ...editingChartEl.chart!, series: nextSeries },
+                    });
+                  }}
+                  className="rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer"
+                  style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                >
+                  + Seri Ekle
+                </button>
+              </div>
+              {editingChartEl.chart.series.map((ser, si) => (
+                <div key={si} className="flex items-center gap-2 rounded-xl border p-2" style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}>
+                  <input
+                    type="color"
+                    value={ser.color}
+                    onChange={(e) => {
+                      const next = editingChartEl.chart!.series.map((s, i) => (i === si ? { ...s, color: e.target.value } : s));
+                      updateElement(editingChartEl.id, { chart: { ...editingChartEl.chart!, series: next } });
+                    }}
+                    className="h-6 w-6 shrink-0 border-0 bg-transparent cursor-pointer"
+                  />
+                  <input
+                    type="text"
+                    value={ser.name}
+                    onChange={(e) => {
+                      const next = editingChartEl.chart!.series.map((s, i) => (i === si ? { ...s, name: e.target.value } : s));
+                      updateElement(editingChartEl.id, { chart: { ...editingChartEl.chart!, series: next } });
+                    }}
+                    className="w-28 rounded border px-2 py-1"
+                    style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+                  />
+                  <input
+                    type="text"
+                    value={ser.values.join(', ')}
+                    onChange={(e) => {
+                      const vals = e.target.value.split(',').map((v) => parseFloat(v.trim()) || 0);
+                      const next = editingChartEl.chart!.series.map((s, i) => (i === si ? { ...s, values: vals } : s));
+                      updateElement(editingChartEl.id, { chart: { ...editingChartEl.chart!, series: next } });
+                    }}
+                    placeholder="10, 20, 30, 40"
+                    className="flex-1 rounded border px-2 py-1 font-mono"
+                    style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+                  />
+                  {editingChartEl.chart!.series.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = editingChartEl.chart!.series.filter((_, i) => i !== si);
+                        updateElement(editingChartEl.id, { chart: { ...editingChartEl.chart!, series: next } });
+                      }}
+                      className="text-[var(--danger)] cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setEditingChartElId(null)}
+                className="rounded-xl px-4 py-1.5 font-semibold cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                Tamam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Presenter Slideshow Overlay (with Timer, Speaker Notes Drawer, Laser Pointer & Transitions!) */}
       {presenting && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black p-6">
+        <div
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-black p-6 ${
+            laserMode ? 'cursor-crosshair' : ''
+          }`}
+        >
+          <div className="absolute left-6 top-5 z-20 flex items-center gap-3 text-xs text-white/80">
+            <span className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 font-mono">
+              <Clock size={12} /> {formatTimer(presentSeconds)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPresenterNotes((v) => !v)}
+              className="flex items-center gap-1 rounded-full bg-white/10 px-3 py-1 hover:bg-white/20 cursor-pointer"
+            >
+              <FileText size={12} /> Notlar (N)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLaserMode((v) => !v)}
+              className="flex items-center gap-1 rounded-full px-3 py-1 cursor-pointer"
+              style={{ backgroundColor: laserMode ? '#ef4444' : 'rgba(255,255,255,0.1)' }}
+            >
+              <Sparkles size={12} /> Lazer
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setPresenting(false)}
-            className="absolute right-6 top-6 z-20 rounded-xl bg-white/15 p-2 text-white hover:bg-white/25 cursor-pointer"
+            className="absolute right-6 top-5 z-20 rounded-xl bg-white/15 p-2 text-white hover:bg-white/25 cursor-pointer"
           >
             <X size={20} />
           </button>
 
-          <div className="w-full max-w-5xl">
+          <div key={slide.id} className={`w-full max-w-5xl ${transitionAnimClass}`}>
             <SlideCanvasStage
               slide={slide}
               slideWidth={slideWidth}
               slideHeight={slideHeight}
             />
           </div>
+
+          {showPresenterNotes && (
+            <div className="mt-3 w-full max-w-3xl rounded-xl border border-white/20 bg-white/10 p-3 text-xs text-white/90">
+              <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-white/60">
+                Konuşmacı Notları
+              </div>
+              {slide.notes || 'Bu slayt için konuşmacı notu yok.'}
+            </div>
+          )}
 
           <div className="mt-4 flex items-center gap-4 rounded-full bg-white/15 px-4 py-2 text-sm text-white">
             <button
