@@ -49,6 +49,7 @@ export const Sidebar: React.FC = () => {
   const createNote = useAppStore((s) => s.createNote);
   const importFiles = useAppStore((s) => s.importFiles);
   const openNote = useAppStore((s) => s.openNote);
+  const requestDeleteNote = useAppStore((s) => s.requestDeleteNote);
   const tabs = useAppStore((s) => s.tabs);
   const activeTabId = useAppStore((s) => s.activeTabId);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
@@ -426,8 +427,16 @@ export const Sidebar: React.FC = () => {
                 <button
                   key={n.id}
                   type="button"
+                  data-note-id={n.id}
                   onClick={(e) => openNote(n.id, e.ctrlKey || e.metaKey)}
-                  className="tree-item flex w-full items-center gap-2 rounded-lg px-2.5 text-left transition-colors"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void requestDeleteNote(n.id);
+                    }
+                  }}
+                  className="tree-item flex w-full items-center gap-2 rounded-lg px-2.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                   style={{
                     backgroundColor: activeNoteId === n.id ? 'var(--bg-active)' : 'transparent',
                     color: activeNoteId === n.id ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -467,8 +476,16 @@ export const Sidebar: React.FC = () => {
                 <button
                   key={n.id}
                   type="button"
+                  data-note-id={n.id}
                   onClick={() => openNote(n.id)}
-                  className="tree-item flex w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--bg-hover)]"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void requestDeleteNote(n.id);
+                    }
+                  }}
+                  className="tree-item flex w-full items-center gap-2 rounded-lg px-2.5 text-left hover:bg-[var(--bg-hover)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <span>{n.icon || '📄'}</span>

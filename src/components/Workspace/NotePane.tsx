@@ -59,7 +59,7 @@ export const NotePane: React.FC<NotePaneProps> = ({
   const activeWorkspaceId = useAppStore((s) => s.activeWorkspaceId);
   const openNote = useAppStore((s) => s.openNote);
   const duplicateNote = useAppStore((s) => s.duplicateNote);
-  const moveToTrash = useAppStore((s) => s.moveToTrash);
+  const requestDeleteNote = useAppStore((s) => s.requestDeleteNote);
 
   const [title, setTitle] = useState('');
   const [tagInput, setTagInput] = useState('');
@@ -322,8 +322,8 @@ export const NotePane: React.FC<NotePaneProps> = ({
 
           <button
             type="button"
-            onClick={() => void moveToTrash(note.id)}
-            title={t(lang, 'moveToTrash')}
+            onClick={() => void requestDeleteNote(note.id)}
+            title={`${t(lang, 'moveToTrash')} (Del)`}
             className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--danger)' }}
           >

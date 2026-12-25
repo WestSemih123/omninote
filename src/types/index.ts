@@ -164,6 +164,7 @@ export interface AppearanceSettings {
   layout?: UiLayoutConfig;
   backupReminderDays?: number;
   lastBackupAt?: number | null;
+  confirmBeforeDelete?: boolean;
   shortcuts?: Record<string, string>;
 }
 

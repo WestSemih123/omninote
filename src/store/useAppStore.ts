@@ -39,6 +39,7 @@ interface AppState {
   aiModalOpen: boolean;
   shortcutsModalOpen: boolean;
   isRecordingShortcut: boolean;
+  pendingDeleteNoteId: string | null;
 
   // Appearance
   appearance: AppearanceSettings;
@@ -74,6 +75,9 @@ interface AppState {
   togglePinActiveNote: () => Promise<void>;
   importFiles: (files: FileList | File[], parentId?: string | null) => Promise<void>;
   duplicateNote: (noteId: string) => Promise<string | null>;
+  requestDeleteNote: (noteId: string) => Promise<void>;
+  confirmDeleteNote: (dontAskAgain?: boolean) => Promise<void>;
+  cancelDeleteNote: () => void;
   moveToTrash: (noteId: string) => Promise<void>;
   restoreFromTrash: (noteId: string) => Promise<void>;
   deleteForever: (noteId: string) => Promise<void>;
@@ -123,6 +127,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   aiModalOpen: false,
   shortcutsModalOpen: false,
   isRecordingShortcut: false,
+  pendingDeleteNoteId: null,
 
   appearance: DEFAULT_APPEARANCE,
 
@@ -372,6 +377,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().openNote(id, true);
     return id;
   },
+
+  requestDeleteNote: async (noteId) => {
+    const confirmEnabled = get().appearance.confirmBeforeDelete !== false;
+    if (confirmEnabled) {
+      set({ pendingDeleteNoteId: noteId });
+    } else {
+      await get().moveToTrash(noteId);
+    }
+  },
+
+  confirmDeleteNote: async (dontAskAgain = false) => {
+    const noteId = get().pendingDeleteNoteId;
+    set({ pendingDeleteNoteId: null });
+    if (dontAskAgain) {
+      await get().updateAppearance({ confirmBeforeDelete: false });
+    }
+    if (noteId) {
+      await get().moveToTrash(noteId);
+    }
+  },
+
+  cancelDeleteNote: () => set({ pendingDeleteNoteId: null }),
 
   moveToTrash: async (noteId) => {
     const now = Date.now();

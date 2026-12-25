@@ -20,6 +20,7 @@ import { QuickCaptureModal } from './components/Modals/QuickCaptureModal';
 import { RemindersModal } from './components/Modals/RemindersModal';
 import { AiAssistantModal } from './components/Modals/AiAssistantModal';
 import { ShortcutsModal } from './components/Modals/ShortcutsModal';
+import { DeleteConfirmModal } from './components/Modals/DeleteConfirmModal';
 import { GraphView } from './components/Views/GraphView';
 import { DatabaseViews } from './components/Views/DatabaseViews';
 import { TasksView } from './components/Views/TasksView';
@@ -135,6 +136,41 @@ export const App: React.FC = () => {
       const st = useAppStore.getState();
       // Pause global shortcut execution while the user is recording a keybinding in Settings
       if (st.isRecordingShortcut) return;
+
+      // Press Delete (no modifiers) outside editable fields/modals to delete the focused or active note
+      if (
+        e.key === 'Delete' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !isEditableTarget(e.target) &&
+        !st.commandPaletteOpen &&
+        !st.settingsOpen &&
+        !st.workspaceModalOpen &&
+        !st.tutorialOpen &&
+        !st.backupModalOpen &&
+        !st.templatesModalOpen &&
+        !st.quickCaptureOpen &&
+        !st.remindersModalOpen &&
+        !st.aiModalOpen &&
+        !st.shortcutsModalOpen &&
+        !st.pendingDeleteNoteId
+      ) {
+        const focusedNoteEl =
+          e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-note-id]') : null;
+        const targetNoteId =
+          focusedNoteEl?.dataset.noteId ||
+          (st.mainView === 'editor'
+            ? st.tabs.find((t) => t.id === st.activeTabId)?.noteId
+            : undefined);
+        if (targetNoteId) {
+          e.preventDefault();
+          e.stopPropagation();
+          void st.requestDeleteNote(targetNoteId);
+          return;
+        }
+      }
 
       const pressed = eventToShortcutCombo(e);
       if (!pressed) return;
@@ -426,6 +462,7 @@ export const App: React.FC = () => {
       <RemindersModal />
       <AiAssistantModal />
       <ShortcutsModal />
+      <DeleteConfirmModal />
     </div>
   );
 };

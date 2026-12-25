@@ -35,7 +35,7 @@ export const PageTreeItem: React.FC<PageTreeItemProps> = ({
   const openInSplit = useAppStore((s) => s.openInSplit);
   const createNote = useAppStore((s) => s.createNote);
   const duplicateNote = useAppStore((s) => s.duplicateNote);
-  const moveToTrash = useAppStore((s) => s.moveToTrash);
+  const requestDeleteNote = useAppStore((s) => s.requestDeleteNote);
   const lang = useAppStore((s) => s.appearance.language);
 
   const children = allNotes
@@ -66,7 +66,10 @@ export const PageTreeItem: React.FC<PageTreeItemProps> = ({
   return (
     <div className="select-none">
       <div
-        className="tree-item group relative flex items-center gap-1 rounded-lg px-2 cursor-pointer transition-colors"
+        role="treeitem"
+        tabIndex={0}
+        data-note-id={note.id}
+        className="tree-item group relative flex items-center gap-1 rounded-lg px-2 cursor-pointer transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         style={{
           paddingLeft: `${8 + depth * 14}px`,
           backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
@@ -78,7 +81,20 @@ export const PageTreeItem: React.FC<PageTreeItemProps> = ({
         onMouseLeave={(e) => {
           if (!isActive) e.currentTarget.style.backgroundColor = 'transparent';
         }}
-        onClick={(e) => openNote(note.id, e.ctrlKey || e.metaKey)}
+        onClick={(e) => {
+          e.currentTarget.focus();
+          openNote(note.id, e.ctrlKey || e.metaKey);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            void requestDeleteNote(note.id);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openNote(note.id, e.ctrlKey || e.metaKey);
+          }
+        }}
       >
         <button
           type="button"
@@ -191,7 +207,7 @@ export const PageTreeItem: React.FC<PageTreeItemProps> = ({
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  void moveToTrash(note.id);
+                  void requestDeleteNote(note.id);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                 style={{ color: 'var(--danger)' }}

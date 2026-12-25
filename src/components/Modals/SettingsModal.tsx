@@ -634,6 +634,46 @@ export const SettingsModal: React.FC = () => {
                     </label>
                   ))}
                 </div>
+
+                {/* Delete Confirmation Preference */}
+                <div
+                  className="rounded-2xl border p-4 space-y-2"
+                  style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
+                >
+                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    {lang === 'tr'
+                      ? 'Silme & Güvenlik Tercihleri'
+                      : lang === 'de'
+                        ? 'Lösch- & Sicherheitseinstellungen'
+                        : 'Delete & Safety Preferences'}
+                  </div>
+                  <label className="flex items-start justify-between gap-3 text-xs cursor-pointer py-1">
+                    <div>
+                      <div className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {lang === 'tr'
+                          ? 'Not silerken onay uyarısı göster ("Emin misiniz?")'
+                          : lang === 'de'
+                            ? 'Vor dem Löschen einer Notiz nachfragen'
+                            : 'Ask for confirmation before deleting a note'}
+                      </div>
+                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {lang === 'tr'
+                          ? 'Notun üstüne tıklayıp Del tuşuna bastığında veya sil butonunu kullandığında onay penceresi açar.'
+                          : lang === 'de'
+                            ? 'Zeigt einen Bestätigungsdialog beim Drücken von Entf oder beim Klick auf Löschen.'
+                            : 'Shows a confirmation dialog when pressing Del on a selected note or clicking Delete.'}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={appearance.confirmBeforeDelete !== false}
+                      onChange={(e) =>
+                        void updateAppearance({ confirmBeforeDelete: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] cursor-pointer"
+                    />
+                  </label>
+                </div>
               </div>
             );
           })()}
