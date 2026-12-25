@@ -1,0 +1,303 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+:root {
+  --bg-primary: #0f1117;
+  --bg-secondary: #151821;
+  --bg-tertiary: #1c202c;
+  --bg-hover: #232838;
+  --bg-active: #2a3047;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --border: #252b3b;
+  --border-subtle: #1b202d;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.16);
+  --accent-text: #0f1117;
+  --danger: #f87171;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --editor-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --editor-font-size: 16px;
+  --editor-line-height: 1.7;
+  --page-max-width: 860px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+/* Smooth theme transitions */
+body,
+aside,
+main,
+header,
+section {
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Density adjustments */
+[data-density='compact'] .tree-item {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-size: 13px;
+}
+
+[data-density='comfortable'] .tree-item {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 13.5px;
+}
+
+/* Corner radius customization */
+[data-radius='sharp'] button,
+[data-radius='sharp'] input,
+[data-radius='sharp'] select,
+[data-radius='sharp'] .rounded-xl,
+[data-radius='sharp'] .rounded-2xl {
+  border-radius: 4px !important;
+}
+
+[data-radius='soft'] .rounded-xl {
+  border-radius: 16px !important;
+}
+
+[data-radius='soft'] .rounded-2xl {
+  border-radius: 24px !important;
+}
+
+/* Editor surface typography */
+.editor-surface {
+  font-family: var(--editor-font);
+  font-size: var(--editor-font-size);
+  line-height: var(--editor-line-height);
+  color: var(--text-primary);
+}
+
+.page-container {
+  max-width: var(--page-max-width);
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+}
+
+/* Modal backdrop animation */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 140ms ease-out;
+}
+
+.animate-scale-in {
+  animation: scaleIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* TipTap Hybrid Prose Styles */
+.omninote-prose .ProseMirror {
+  outline: none;
+  min-height: 400px;
+}
+
+.omninote-prose .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--text-muted);
+  pointer-events: none;
+  height: 0;
+  opacity: 0.6;
+}
+
+.omninote-prose h1 {
+  font-size: 1.95em;
+  font-weight: 700;
+  margin: 1em 0 0.45em;
+  line-height: 1.25;
+}
+
+.omninote-prose h2 {
+  font-size: 1.5em;
+  font-weight: 700;
+  margin: 0.9em 0 0.4em;
+  line-height: 1.3;
+}
+
+.omninote-prose h3 {
+  font-size: 1.22em;
+  font-weight: 600;
+  margin: 0.8em 0 0.35em;
+}
+
+.omninote-prose p {
+  margin: 0.45em 0;
+}
+
+.omninote-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+
+.omninote-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+
+.omninote-prose ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+
+.omninote-prose ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.3rem 0;
+}
+
+.omninote-prose ul[data-type='taskList'] li > label {
+  margin-top: 0.25rem;
+}
+
+.omninote-prose ul[data-type='taskList'] li > label input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.omninote-prose ul[data-type='taskList'] li[data-checked='true'] > div {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.omninote-prose blockquote {
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  padding: 0.6rem 1rem;
+  border-radius: 0 0.75rem 0.75rem 0;
+  margin: 0.8em 0;
+}
+
+.omninote-prose pre {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.86em;
+  margin: 0.8em 0;
+}
+
+.omninote-prose code {
+  background: var(--bg-tertiary);
+  padding: 0.15em 0.35em;
+  border-radius: 0.35rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.88em;
+}
+
+.omninote-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.omninote-prose table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+}
+
+.omninote-prose th,
+.omninote-prose td {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+}
+
+.omninote-prose th {
+  background: var(--bg-secondary);
+  font-weight: 600;
+}
+
+.omninote-prose hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+
+.omninote-prose img {
+  max-width: 100%;
+  border-radius: 0.75rem;
+  margin: 0.8em 0;
+}
+
+.omninote-prose mark {
+  background: rgba(250, 204, 21, 0.35);
+  color: inherit;
+  border-radius: 0.25rem;
+  padding: 0 0.15rem;
+}
+
+.omninote-math {
+  padding: 0.6rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  margin: 0.8em 0;
+  overflow-x: auto;
+}
