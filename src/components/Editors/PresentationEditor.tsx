@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PptxGenJS from 'pptxgenjs';
 import {
   Plus,
@@ -54,15 +54,35 @@ function parsePres(raw: string): PresentationData {
   };
 }
 
-// High-fidelity SVG Chart renderer for PowerPoint charts (Bar, Stacked Bar, Line, Pie)
+function formatChartNumber(val: number, numFmt?: string, forAxis = false): string {
+  const isCurrency = Boolean(numFmt && numFmt.includes('$'));
+  const isPercent = Boolean(numFmt && numFmt.includes('%'));
+  const useParensNeg = Boolean(numFmt && numFmt.includes('('));
+
+  if (isPercent) {
+    return `${(val * 100).toFixed(0)}%`;
+  }
+  const abs = Math.abs(val);
+  const decimals = numFmt && numFmt.includes('.0') ? 1 : Number.isInteger(val) ? 0 : 1;
+  const formatted = abs.toFixed(decimals);
+  if (isCurrency) {
+    if (val < 0) {
+      return forAxis && useParensNeg ? `($${formatted})` : `-$${formatted}`;
+    }
+    return `$${formatted}`;
+  }
+  return val < 0 ? `-${formatted}` : formatted;
+}
+
+// High-fidelity SVG Chart renderer (Bar, Stacked Bar with totals & currency, Horizontal Bar, Line, Pie)
 const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
-  const { chartType, categories, series, title } = chart;
-  const W = 680;
-  const H = 360;
-  const padL = 56;
+  const { chartType, categories, series, title, numFmt, showDataLabels, showStackedTotals } = chart;
+  const W = 720;
+  const H = 380;
+  const padL = 62;
   const padR = 20;
-  const padT = title ? 34 : 18;
-  const padB = 64;
+  const padT = title ? 36 : 24;
+  const padB = 72;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
@@ -71,13 +91,13 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
     const total = Math.max(0.0001, vals.reduce((a, b) => a + Math.abs(b), 0));
     const palette = ['#b80000', '#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b'];
     let angle = -Math.PI / 2;
-    const cx = 200;
-    const cy = 180;
-    const r = 115;
+    const cx = 210;
+    const cy = 190;
+    const r = 120;
     return (
       <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full">
         {title && (
-          <text x={W / 2} y={20} textAnchor="middle" fontSize="15" fontWeight="700" fill="#111827">
+          <text x={W / 2} y={22} textAnchor="middle" fontSize="15" fontWeight="700" fill="#111827">
             {title}
           </text>
         )}
@@ -94,9 +114,9 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
           return (
             <g key={i}>
               <path d={`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`} fill={col} />
-              <rect x={365} y={48 + i * 24} width={12} height={12} rx={2} fill={col} />
-              <text x={384} y={59 + i * 24} fontSize="12" fill="#111827">
-                {categories[i] || `Dilim ${i + 1}`}: {v} ({Math.round((Math.abs(v) / total) * 100)}%)
+              <rect x={375} y={48 + i * 24} width={12} height={12} rx={2} fill={col} />
+              <text x={394} y={59 + i * 24} fontSize="12" fill="#111827">
+                {categories[i] || `Slice ${i + 1}`}: {formatChartNumber(v, numFmt)} ({Math.round((Math.abs(v) / total) * 100)}%)
               </text>
             </g>
           );
@@ -105,137 +125,171 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
     );
   }
 
-  // Compute Y range (supports negative values & stacked sums!)
-  let minVal = 0;
-  let maxVal = 0;
-  for (let ci = 0; ci < categories.length; ci++) {
-    if (chartType === 'stackedBar') {
-      let posSum = 0;
-      let negSum = 0;
-      for (const s of series) {
-        const v = s.values[ci] ?? 0;
-        if (v >= 0) posSum += v;
-        else negSum += v;
-      }
-      if (posSum > maxVal) maxVal = posSum;
-      if (negSum < minVal) minVal = negSum;
-    } else {
-      for (const s of series) {
-        const v = s.values[ci] ?? 0;
-        if (v > maxVal) maxVal = v;
-        if (v < minVal) minVal = v;
+  let minVal = chart.yMin ?? 0;
+  let maxVal = chart.yMax ?? 0;
+  if (chart.yMin === undefined || chart.yMax === undefined) {
+    for (let ci = 0; ci < categories.length; ci++) {
+      if (chartType === 'stackedBar') {
+        let posSum = 0;
+        let negSum = 0;
+        for (const s of series) {
+          const v = s.values[ci] ?? 0;
+          if (v >= 0) posSum += v;
+          else negSum += v;
+        }
+        if (posSum > maxVal) maxVal = posSum;
+        if (negSum < minVal) minVal = negSum;
+      } else {
+        for (const s of series) {
+          const v = s.values[ci] ?? 0;
+          if (v > maxVal) maxVal = v;
+          if (v < minVal) minVal = v;
+        }
       }
     }
+    if (chart.yMax === undefined) maxVal = Math.ceil(maxVal * 1.12);
+    if (chart.yMin === undefined && minVal < 0) minVal = Math.floor(minVal * 1.2);
   }
   if (maxVal === minVal) maxVal = minVal + 10;
+
   const span = maxVal - minVal;
   const yToPx = (val: number) => padT + ((maxVal - val) / span) * plotH;
   const zeroY = yToPx(0);
 
-  const ticks = 5;
-  const tickValues = Array.from({ length: ticks + 1 }, (_, i) => minVal + (span / ticks) * i);
+  let tickValues: number[] = [];
+  if (chart.yMajorUnit && chart.yMajorUnit > 0 && span / chart.yMajorUnit <= 16) {
+    for (let v = minVal; v <= maxVal + 0.0001; v += chart.yMajorUnit) {
+      tickValues.push(Number(v.toFixed(4)));
+    }
+  } else {
+    const ticks = 5;
+    tickValues = Array.from({ length: ticks + 1 }, (_, i) => minVal + (span / ticks) * i);
+  }
+
   const slotW = plotW / Math.max(1, categories.length);
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full">
       {title && (
-        <text x={W / 2} y={20} textAnchor="middle" fontSize="15" fontWeight="700" fill="#111827">
+        <text x={W / 2} y={22} textAnchor="middle" fontSize="15" fontWeight="700" fill="#111827">
           {title}
         </text>
       )}
 
-      {/* Plot border & horizontal gridlines */}
-      <rect x={padL} y={padT} width={plotW} height={plotH} fill="#ffffff" stroke="#94a3b8" strokeWidth={1} />
+      {/* Plot area border & horizontal gridlines */}
+      <rect x={padL} y={padT} width={plotW} height={plotH} fill="#ffffff" stroke="#64748b" strokeWidth={1} />
       {tickValues.map((tv, i) => {
         const y = yToPx(tv);
         return (
           <g key={i}>
-            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#cbd5e1" strokeWidth={0.8} />
-            <text x={padL - 6} y={y + 4} textAnchor="end" fontSize="10" fill="#334155">
-              {Number(tv.toFixed(1))}
+            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#94a3b8" strokeWidth={0.75} />
+            <text x={padL - 7} y={y + 4} textAnchor="end" fontSize="11" fill="#1e293b">
+              {formatChartNumber(tv, numFmt, true)}
             </text>
           </g>
         );
       })}
-      {/* Zero baseline */}
-      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#0f172a" strokeWidth={1.3} />
+      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#0f172a" strokeWidth={1.4} />
 
-      {/* Stacked Bar or Clustered Bar */}
-      {(chartType === 'stackedBar' || chartType === 'bar') &&
+      {/* Vertical Bars (Stacked or Clustered) */}
+      {(chartType === 'stackedBar' || chartType === 'bar' || chartType === 'horizontalBar') &&
         categories.map((cat, ci) => {
           const baseX = padL + ci * slotW;
           const barW =
             chartType === 'stackedBar'
-              ? Math.min(42, slotW * 0.62)
+              ? Math.min(40, slotW * 0.58)
               : Math.min(28, (slotW * 0.72) / Math.max(1, series.length));
 
           let posAcc = 0;
           let negAcc = 0;
+          let nonZeroPosCount = 0;
+
+          const barEls = series.map((s, si) => {
+            const v = s.values[ci] ?? 0;
+            if (v === 0) return null;
+            if (v > 0) nonZeroPosCount++;
+
+            let x = baseX + (slotW - barW) / 2;
+            let yTop = zeroY;
+            let yBot = zeroY;
+
+            if (chartType === 'stackedBar') {
+              if (v >= 0) {
+                yBot = yToPx(posAcc);
+                posAcc += v;
+                yTop = yToPx(posAcc);
+              } else {
+                yTop = yToPx(negAcc);
+                negAcc += v;
+                yBot = yToPx(negAcc);
+              }
+            } else {
+              x = baseX + (slotW - barW * series.length) / 2 + si * barW;
+              yTop = v >= 0 ? yToPx(v) : zeroY;
+              yBot = v >= 0 ? zeroY : yToPx(v);
+            }
+
+            const rectH = Math.max(1, Math.abs(yBot - yTop));
+            return (
+              <g key={si}>
+                <rect
+                  x={x}
+                  y={Math.min(yTop, yBot)}
+                  width={barW}
+                  height={rectH}
+                  fill={s.color}
+                  stroke="#334155"
+                  strokeWidth={0.4}
+                />
+                {showDataLabels !== false && rectH > 13 && (
+                  <text
+                    x={x + barW / 2}
+                    y={Math.min(yTop, yBot) + rectH / 2 + 3.5}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fontWeight="600"
+                    fill="#ffffff"
+                  >
+                    {formatChartNumber(v, numFmt)}
+                  </text>
+                )}
+              </g>
+            );
+          });
+
+          const catLines = cat.split('\n');
 
           return (
             <g key={ci}>
-              {series.map((s, si) => {
-                const v = s.values[ci] ?? 0;
-                if (v === 0) return null;
+              {barEls}
 
-                let x = baseX + (slotW - barW) / 2;
-                let yTop = zeroY;
-                let yBot = zeroY;
+              {/* Stacked Total Label Above Bar (e.g. $7.0, $6.3, $7.4, $5.7!) */}
+              {chartType === 'stackedBar' && showStackedTotals && nonZeroPosCount >= 2 && posAcc > 0 && (
+                <text
+                  x={baseX + slotW / 2}
+                  y={yToPx(posAcc) - 5}
+                  textAnchor="middle"
+                  fontSize="10.5"
+                  fontWeight="700"
+                  fill="#0f172a"
+                >
+                  {formatChartNumber(posAcc, numFmt)}
+                </text>
+              )}
 
-                if (chartType === 'stackedBar') {
-                  if (v >= 0) {
-                    yBot = yToPx(posAcc);
-                    posAcc += v;
-                    yTop = yToPx(posAcc);
-                  } else {
-                    yTop = yToPx(negAcc);
-                    negAcc += v;
-                    yBot = yToPx(negAcc);
-                  }
-                } else {
-                  x = baseX + (slotW - barW * series.length) / 2 + si * barW;
-                  yTop = v >= 0 ? yToPx(v) : zeroY;
-                  yBot = v >= 0 ? zeroY : yToPx(v);
-                }
-
-                const rectH = Math.max(1, Math.abs(yBot - yTop));
-                return (
-                  <g key={si}>
-                    <rect
-                      x={x}
-                      y={Math.min(yTop, yBot)}
-                      width={barW}
-                      height={rectH}
-                      fill={s.color}
-                      stroke="#ffffff"
-                      strokeWidth={0.5}
-                    />
-                    {rectH > 15 && (
-                      <text
-                        x={x + barW / 2}
-                        y={Math.min(yTop, yBot) + rectH / 2 + 3.5}
-                        textAnchor="middle"
-                        fontSize="9"
-                        fontWeight="600"
-                        fill="#ffffff"
-                      >
-                        {Number(v.toFixed(1))}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-
-              {/* X-axis category label */}
-              <text
-                x={baseX + slotW / 2}
-                y={padT + plotH + 16}
-                textAnchor="middle"
-                fontSize="10"
-                fill="#1e293b"
-              >
-                {cat.length > 10 ? `${cat.slice(0, 9)}…` : cat}
-              </text>
+              {/* Multi-line X-axis category label (e.g. "2012" + "(Proj)") */}
+              {catLines.map((line, li) => (
+                <text
+                  key={li}
+                  x={baseX + slotW / 2}
+                  y={padT + plotH + 16 + li * 13}
+                  textAnchor="middle"
+                  fontSize="10.5"
+                  fill="#1e293b"
+                >
+                  {line.length > 12 ? `${line.slice(0, 11)}…` : line}
+                </text>
+              ))}
             </g>
           );
         })}
@@ -263,7 +317,7 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
                 <g key={ci}>
                   <circle cx={x} cy={y} r={4} fill={s.color} />
                   {si === 0 && (
-                    <text x={x} y={padT + plotH + 16} textAnchor="middle" fontSize="10" fill="#1e293b">
+                    <text x={x} y={padT + plotH + 16} textAnchor="middle" fontSize="10.5" fill="#1e293b">
                       {cat.slice(0, 10)}
                     </text>
                   )}
@@ -273,13 +327,13 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
           </g>
         ))}
 
-      {/* Legend */}
-      <g transform={`translate(${padL}, ${H - 18})`}>
+      {/* Bottom Legend */}
+      <g transform={`translate(${padL + 30}, ${H - 14})`}>
         {series.map((s, si) => (
-          <g key={si} transform={`translate(${si * 150}, 0)`}>
-            <rect x={0} y={-9} width={10} height={10} fill={s.color} />
-            <text x={15} y={0} fontSize="11" fill="#1e293b">
-              {s.name.slice(0, 20)}
+          <g key={si} transform={`translate(${si * 175}, 0)`}>
+            <rect x={0} y={-9} width={10} height={10} fill={s.color} stroke="#334155" strokeWidth={0.5} />
+            <text x={15} y={0} fontSize="11.5" fill="#1e293b">
+              {s.name.slice(0, 24)}
             </text>
           </g>
         ))}
@@ -288,10 +342,11 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
   );
 };
 
-// Visual Slide Stage (used in Editor, Thumbnails, and Fullscreen Slideshow)
+// Proportionally Scaled Visual Slide Stage (960px reference canvas scaled smoothly to any container!)
 const SlideCanvasStage: React.FC<{
   slide: SlideItem;
-  aspectRatio: number;
+  slideWidth: number;
+  slideHeight: number;
   editable?: boolean;
   isThumbnail?: boolean;
   onUpdateElement?: (elId: string, patch: Partial<SlideElement>) => void;
@@ -299,24 +354,52 @@ const SlideCanvasStage: React.FC<{
   onUpdateSimple?: (patch: Partial<SlideItem>) => void;
 }> = ({
   slide,
-  aspectRatio,
+  slideWidth,
+  slideHeight,
   editable = false,
   isThumbnail = false,
   onUpdateElement,
   onDeleteElement,
   onUpdateSimple,
 }) => {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+  const [editingElId, setEditingElId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      if (w > 0) setScale(w / slideWidth);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [slideWidth]);
+
   const hasRichElements = Array.isArray(slide.elements) && slide.elements.length > 0;
+  const aspectRatio = slideWidth / Math.max(1, slideHeight);
+
+  const bgStyle: React.CSSProperties = {
+    backgroundColor: slide.bgColor,
+    backgroundImage: slide.bgImage
+      ? `url(${slide.bgImage})`
+      : slide.bgGradient || undefined,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center',
+    color: slide.textColor,
+  };
 
   if (!hasRichElements) {
-    // Simple editable slide (created from scratch)
     return (
       <div
+        ref={outerRef}
         className="relative flex w-full flex-col overflow-hidden rounded-xl border shadow-xl"
         style={{
+          ...bgStyle,
           aspectRatio: String(aspectRatio),
-          backgroundColor: slide.bgColor,
-          color: slide.textColor,
           borderColor: 'var(--border)',
           padding: isThumbnail ? '8px' : '6% 7%',
         }}
@@ -367,146 +450,245 @@ const SlideCanvasStage: React.FC<{
     );
   }
 
-  // Full OOXML Positioned Slide Canvas (preserves backgrounds, logos, charts, tables, images, text!)
   return (
     <div
-      className="relative w-full overflow-hidden rounded-xl border shadow-xl select-none"
+      ref={outerRef}
+      className="relative w-full overflow-hidden rounded-xl border shadow-xl"
       style={{
         aspectRatio: String(aspectRatio),
-        backgroundColor: slide.bgColor,
-        color: slide.textColor,
         borderColor: 'var(--border)',
+        backgroundColor: slide.bgColor,
       }}
     >
-      {slide.elements!.map((el) => (
-        <div
-          key={el.id}
-          className="group absolute overflow-hidden"
-          style={{
-            left: `${el.x}%`,
-            top: `${el.y}%`,
-            width: `${el.w}%`,
-            height: `${el.h}%`,
-            backgroundColor: el.kind === 'shape' || el.kind === 'text' ? el.fillColor : undefined,
-          }}
-        >
-          {editable && !isThumbnail && (
-            <button
-              type="button"
-              onClick={() => onDeleteElement?.(el.id)}
-              title="Öğeyi sil"
-              className="absolute right-1 top-1 z-20 hidden rounded bg-black/65 p-0.5 text-white group-hover:flex cursor-pointer"
+      {/* True Fixed-Resolution Slide Canvas (960 x H) CSS-scaled cleanly to container! */}
+      <div
+        style={{
+          ...bgStyle,
+          width: `${slideWidth}px`,
+          height: `${slideHeight}px`,
+          transform: `scale(${scale})`,
+          transformOrigin: 'top left',
+          fontFamily: "'Inter', Arial, Helvetica, sans-serif",
+        }}
+        className="relative overflow-hidden select-none"
+        onClick={() => setEditingElId(null)}
+      >
+        {slide.elements!.map((el) => {
+          const isEditing = editable && !isThumbnail && editingElId === el.id;
+          return (
+            <div
+              key={el.id}
+              className="group absolute"
+              style={{
+                left: `${el.x}%`,
+                top: `${el.y}%`,
+                width: `${el.w}%`,
+                height: `${el.h}%`,
+                backgroundColor: el.kind === 'shape' || el.kind === 'text' ? el.fillColor : undefined,
+                border: el.strokeColor ? `1.5px solid ${el.strokeColor}` : undefined,
+                transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+              }}
+              onClick={(e) => {
+                if (editable && !isThumbnail && el.kind === 'text') {
+                  e.stopPropagation();
+                  setEditingElId(el.id);
+                }
+              }}
             >
-              <X size={11} />
-            </button>
-          )}
-
-          {el.kind === 'image' && el.src && (
-            <img
-              src={el.src}
-              alt="Slide graphic"
-              className="h-full w-full object-contain"
-              draggable={false}
-            />
-          )}
-
-          {el.kind === 'chart' && el.chart && (
-            <div className="h-full w-full bg-white/95 rounded p-1">
-              <SlideChartSvg chart={el.chart} />
-            </div>
-          )}
-
-          {el.kind === 'table' && el.tableRows && (
-            <div className="h-full w-full overflow-auto">
-              <table className="h-full w-full border-collapse" style={{ fontSize: isThumbnail ? '4px' : '13px' }}>
-                <tbody>
-                  {el.tableRows.map((row, ri) => (
-                    <tr key={ri}>
-                      {row.map((cell, ci) => (
-                        <td
-                          key={ci}
-                          className="border border-white/60 px-2 py-1"
-                          style={{
-                            backgroundColor:
-                              cell.bgColor ||
-                              (ri === 0 ? '#b80000' : ri % 2 === 1 ? '#e8cccc' : '#f4e6e6'),
-                            color: cell.textColor || (ri === 0 ? '#ffffff' : '#111827'),
-                            fontWeight: cell.bold ? 700 : 400,
-                          }}
-                        >
-                          {editable && !isThumbnail ? (
-                            <input
-                              type="text"
-                              value={cell.text}
-                              onChange={(e) => {
-                                const nextRows = el.tableRows!.map((r, rIdx) =>
-                                  rIdx === ri
-                                    ? r.map((c, cIdx) => (cIdx === ci ? { ...c, text: e.target.value } : c))
-                                    : r
-                                );
-                                onUpdateElement?.(el.id, { tableRows: nextRows });
-                              }}
-                              className="w-full bg-transparent outline-none"
-                              style={{ color: 'inherit', fontWeight: 'inherit' }}
-                            />
-                          ) : (
-                            cell.text
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {el.kind === 'text' && el.paragraphs && (
-            <div className="h-full w-full overflow-hidden flex flex-col justify-start">
-              {editable && !isThumbnail ? (
-                <textarea
-                  value={el.paragraphs.map((p) => (p.bullet ? `• ${p.text}` : p.text)).join('\n')}
-                  onChange={(e) => {
-                    const lines = e.target.value.split('\n');
-                    const base = el.paragraphs![0];
-                    const updated = lines.map((line, idx) => ({
-                      ...(el.paragraphs![idx] ?? base),
-                      text: line.replace(/^•\s*/, ''),
-                      bullet: line.startsWith('• '),
-                    }));
-                    onUpdateElement?.(el.id, { paragraphs: updated });
+              {editable && !isThumbnail && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteElement?.(el.id);
                   }}
-                  className="h-full w-full resize-none bg-transparent outline-none leading-snug"
-                  style={{
-                    color: el.paragraphs[0]?.color || slide.textColor,
-                    fontWeight: el.paragraphs[0]?.bold ? 700 : 400,
-                    fontSize: `${Math.max(11, Math.min(34, (el.paragraphs[0]?.fontSize ?? 18) * 0.85))}px`,
-                    textAlign: el.paragraphs[0]?.align || 'left',
-                  }}
+                  title="Öğeyi sil"
+                  className="absolute right-1 top-1 z-20 hidden rounded bg-black/65 p-1 text-white group-hover:flex cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+
+              {el.kind === 'image' && el.src && (
+                <img
+                  src={el.src}
+                  alt="Slide visual"
+                  className="h-full w-full object-contain"
+                  draggable={false}
                 />
-              ) : (
-                el.paragraphs.map((p, pi) => (
-                  <div
-                    key={pi}
-                    style={{
-                      color: p.color || slide.textColor,
-                      fontWeight: p.bold ? 700 : 400,
-                      fontStyle: p.italic ? 'italic' : 'normal',
-                      textAlign: p.align || 'left',
-                      fontSize: isThumbnail
-                        ? `${Math.max(4, Math.min(9, (p.fontSize ?? 16) * 0.22))}px`
-                        : `${Math.max(12, Math.min(40, (p.fontSize ?? 18) * 0.95))}px`,
-                      lineHeight: 1.3,
-                    }}
-                  >
-                    {p.bullet ? `• ${p.text}` : p.text}
-                  </div>
-                ))
+              )}
+
+              {el.kind === 'chart' && el.chart && (
+                <div className="h-full w-full bg-white/95 p-1">
+                  <SlideChartSvg chart={el.chart} />
+                </div>
+              )}
+
+              {el.kind === 'table' && el.tableRows && (
+                <div className="h-full w-full overflow-hidden">
+                  <table className="h-full w-full border-collapse table-fixed" style={{ fontSize: '18px' }}>
+                    {el.colWidths && (
+                      <colgroup>
+                        {el.colWidths.map((cw, ci) => (
+                          <col key={ci} style={{ width: `${cw}%` }} />
+                        ))}
+                      </colgroup>
+                    )}
+                    <tbody>
+                      {el.tableRows.map((row, ri) => (
+                        <tr key={ri}>
+                          {row.map((cell, ci) => (
+                            <td
+                              key={ci}
+                              colSpan={cell.colSpan}
+                              rowSpan={cell.rowSpan}
+                              className="border-2 border-white px-3 py-1.5"
+                              style={{
+                                backgroundColor:
+                                  cell.bgColor ||
+                                  (ri === 0 ? '#b80000' : ri % 2 === 1 ? '#e8cccc' : '#f4e6e6'),
+                                color: cell.textColor || (ri === 0 ? '#ffffff' : '#111827'),
+                                fontWeight: cell.bold ? 700 : 400,
+                                textAlign: cell.align || (ri === 0 || ci > 0 ? 'center' : 'left'),
+                              }}
+                            >
+                              {editable && !isThumbnail ? (
+                                <input
+                                  type="text"
+                                  value={cell.text}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    const nextRows = el.tableRows!.map((r, rIdx) =>
+                                      rIdx === ri
+                                        ? r.map((c, cIdx) => (cIdx === ci ? { ...c, text: e.target.value } : c))
+                                        : r
+                                    );
+                                    onUpdateElement?.(el.id, { tableRows: nextRows });
+                                  }}
+                                  className="w-full bg-transparent outline-none"
+                                  style={{
+                                    color: 'inherit',
+                                    fontWeight: 'inherit',
+                                    textAlign: 'inherit',
+                                  }}
+                                />
+                              ) : (
+                                cell.text
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {el.kind === 'text' && el.paragraphs && (
+                <div
+                  className={`h-full w-full flex flex-col px-1 ${
+                    el.valign === 'middle'
+                      ? 'justify-center'
+                      : el.valign === 'bottom'
+                        ? 'justify-end'
+                        : 'justify-start'
+                  } ${editable && !isThumbnail ? 'hover:outline hover:outline-1 hover:outline-indigo-400/60 rounded cursor-text' : ''}`}
+                >
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      value={el.paragraphs.map((p) => (p.bullet ? `• ${p.text}` : p.text)).join('\n')}
+                      onBlur={() => setEditingElId(null)}
+                      onChange={(e) => {
+                        const lines = e.target.value.split('\n');
+                        const base = el.paragraphs![0];
+                        const updated = lines.map((line, idx) => {
+                          const prev = el.paragraphs![idx] ?? base;
+                          const clean = line.replace(/^•\s*/, '');
+                          return {
+                            ...prev,
+                            text: clean,
+                            bullet: line.startsWith('• '),
+                            runs: [
+                              {
+                                text: clean,
+                                bold: prev.bold,
+                                italic: prev.italic,
+                                fontSize: prev.fontSize,
+                                color: prev.color,
+                              },
+                            ],
+                          };
+                        });
+                        onUpdateElement?.(el.id, { paragraphs: updated });
+                      }}
+                      className="h-full w-full resize-none bg-transparent outline-none leading-snug"
+                      style={{
+                        color: el.paragraphs[0]?.color || slide.textColor,
+                        fontWeight: el.paragraphs[0]?.bold ? 700 : 400,
+                        fontSize: `${Math.round((el.paragraphs[0]?.fontSize ?? 18) * 1.25)}px`,
+                        textAlign: el.paragraphs[0]?.align || 'left',
+                      }}
+                    />
+                  ) : (
+                    el.paragraphs.map((p, pi) => (
+                      <div
+                        key={pi}
+                        style={{
+                          textAlign: p.align || 'left',
+                          paddingLeft: p.level ? `${p.level * 22}px` : undefined,
+                          lineHeight: 1.32,
+                          marginBottom: '6px',
+                          whiteSpace: 'pre-wrap',
+                        }}
+                      >
+                        {p.bullet && (
+                          <span
+                            style={{
+                              color: p.runs?.[0]?.color || p.color || slide.textColor,
+                              fontSize: `${Math.round((p.runs?.[0]?.fontSize ?? p.fontSize ?? 18) * 1.25)}px`,
+                              marginRight: '4px',
+                            }}
+                          >
+                            {p.bulletChar || '•'}
+                          </span>
+                        )}
+                        {p.runs && p.runs.length > 0 ? (
+                          p.runs.map((run, ri) => (
+                            <span
+                              key={ri}
+                              style={{
+                                color: run.color || p.color || slide.textColor,
+                                fontWeight: run.bold ? 700 : 400,
+                                fontStyle: run.italic ? 'italic' : 'normal',
+                                textDecoration: run.underline ? 'underline' : 'none',
+                                fontSize: `${Math.round((run.fontSize ?? p.fontSize ?? 18) * 1.25)}px`,
+                              }}
+                            >
+                              {run.text}
+                            </span>
+                          ))
+                        ) : (
+                          <span
+                            style={{
+                              color: p.color || slide.textColor,
+                              fontWeight: p.bold ? 700 : 400,
+                              fontStyle: p.italic ? 'italic' : 'normal',
+                              fontSize: `${Math.round((p.fontSize ?? 18) * 1.25)}px`,
+                            }}
+                          >
+                            {p.text}
+                          </span>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
-      ))}
+          );
+        })}
+      </div>
     </div>
   );
 };
@@ -541,7 +723,9 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
   }, [presenting, data.slides.length]);
 
   const slide = data.slides[activeIdx] ?? data.slides[0];
-  const aspectRatio = (data.slideWidth ?? 960) / Math.max(1, data.slideHeight ?? 540);
+  const slideWidth = data.slideWidth ?? 960;
+  const slideHeight = data.slideHeight ?? 540;
+  const aspectRatio = slideWidth / Math.max(1, slideHeight);
 
   const persist = async (next: PresentationData) => {
     setData(next);
@@ -576,7 +760,15 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
       y: 25,
       w: 75,
       h: 22,
-      paragraphs: [{ text: 'Yeni metin kutusu', fontSize: 22, color: slide.textColor, bold: false }],
+      paragraphs: [
+        {
+          text: 'Yeni metin kutusu',
+          fontSize: 22,
+          color: slide.textColor,
+          bold: false,
+          runs: [{ text: 'Yeni metin kutusu', fontSize: 22, color: slide.textColor, bold: false }],
+        },
+      ],
     };
     updateSlide({ elements: [...(slide.elements ?? []), el] });
   };
@@ -589,16 +781,17 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
       y: 26,
       w: 84,
       h: 48,
+      colWidths: [40, 30, 30],
       tableRows: [
         [
-          { text: 'Sütun A', bgColor: '#b80000', textColor: '#ffffff', bold: true },
-          { text: 'Sütun B', bgColor: '#b80000', textColor: '#ffffff', bold: true },
-          { text: 'Sütun C', bgColor: '#b80000', textColor: '#ffffff', bold: true },
+          { text: 'Sütun A', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
+          { text: 'Sütun B', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
+          { text: 'Sütun C', bgColor: '#b80000', textColor: '#ffffff', bold: true, align: 'center' },
         ],
         [
-          { text: 'Veri 1', bgColor: '#f4e6e6', textColor: '#111827' },
-          { text: '100', bgColor: '#f4e6e6', textColor: '#111827' },
-          { text: '200', bgColor: '#f4e6e6', textColor: '#111827' },
+          { text: 'Veri 1', bgColor: '#e8cccc', textColor: '#111827', align: 'left' },
+          { text: '100', bgColor: '#e8cccc', textColor: '#111827', align: 'center' },
+          { text: '200', bgColor: '#e8cccc', textColor: '#111827', align: 'center' },
         ],
       ],
     };
@@ -840,7 +1033,12 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
                     </button>
                   )}
                 </div>
-                <SlideCanvasStage slide={s} aspectRatio={aspectRatio} isThumbnail />
+                <SlideCanvasStage
+                  slide={s}
+                  slideWidth={slideWidth}
+                  slideHeight={slideHeight}
+                  isThumbnail
+                />
               </div>
             );
           })}
@@ -854,7 +1052,8 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
           <div className="w-full max-w-4xl">
             <SlideCanvasStage
               slide={slide}
-              aspectRatio={aspectRatio}
+              slideWidth={slideWidth}
+              slideHeight={slideHeight}
               editable
               onUpdateElement={updateElement}
               onDeleteElement={deleteElement}
@@ -891,8 +1090,12 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ note }) 
             <X size={20} />
           </button>
 
-          <div className="w-full max-w-6xl">
-            <SlideCanvasStage slide={slide} aspectRatio={aspectRatio} />
+          <div className="w-full max-w-5xl">
+            <SlideCanvasStage
+              slide={slide}
+              slideWidth={slideWidth}
+              slideHeight={slideHeight}
+            />
           </div>
 
           <div className="mt-4 flex items-center gap-4 rounded-full bg-white/15 px-4 py-2 text-sm text-white">

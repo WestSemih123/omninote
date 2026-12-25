@@ -2,6 +2,7 @@ import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { db } from '../db/database';
 import { parsePptxFull } from './pptxParser';
+import { parseLegacyPptFull } from './pptLegacyParser';
 import type {
   ImageEditData,
   NoteType,
@@ -22,85 +23,6 @@ function stripExtension(name: string): string {
 function getExt(name: string): string {
   const parts = name.toLowerCase().split('.');
   return parts.length > 1 ? parts[parts.length - 1] : '';
-}
-
-// Parse legacy PowerPoint 97-2003 (.ppt) binary files directly in the browser
-async function parseLegacyPptToSlides(file: File): Promise<PresentationData> {
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-
-  // If the .ppt file is actually a ZIP-based .pptx renamed to .ppt, parse as .pptx!
-  if (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
-    return parsePptxFull(file);
-  }
-
-  const view = new DataView(buf);
-  const decoderUtf16 = new TextDecoder('utf-16le', { fatal: false });
-  const decoderLatin = new TextDecoder('windows-1254', { fatal: false });
-
-  const slideChunks: string[][] = [[]];
-
-  // Scan binary PowerPoint records:
-  // 0x03EE = SlideContainer, 0x0FA0 = TextCharsAtom (UTF-16LE), 0x0FA8 = TextBytesAtom (1-byte)
-  for (let i = 0; i <= bytes.length - 8; i++) {
-    const recVerInst = view.getUint16(i, true);
-    const recType = view.getUint16(i + 2, true);
-    const recLen = view.getUint32(i + 4, true);
-
-    if (recType === 0x03ee && (recVerInst & 0x0f) === 0x0f && recLen > 0 && recLen < bytes.length) {
-      if (slideChunks[slideChunks.length - 1].length > 0) {
-        slideChunks.push([]);
-      }
-      continue;
-    }
-
-    if (
-      (recType === 0x0fa0 || recType === 0x0fa8) &&
-      (recVerInst & 0x0f) === 0x00 &&
-      recLen > 0 &&
-      recLen < 200000 &&
-      i + 8 + recLen <= bytes.length
-    ) {
-      const slice = bytes.subarray(i + 8, i + 8 + recLen);
-      const rawText =
-        recType === 0x0fa0 ? decoderUtf16.decode(slice) : decoderLatin.decode(slice);
-      const clean = rawText
-        .replace(/\r/g, '\n')
-        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
-        .trim();
-
-      if (clean.length > 1 && !/^[\s\d*#._-]+$/.test(clean)) {
-        const cur = slideChunks[slideChunks.length - 1];
-        if (!cur.includes(clean)) {
-          cur.push(clean);
-        }
-      }
-      i += 7 + recLen;
-    }
-  }
-
-  const nonEmpty = slideChunks.filter((c) => c.length > 0);
-  const slides: SlideItem[] = nonEmpty.map((lines, idx) => ({
-    id: crypto.randomUUID(),
-    title: lines[0].split('\n')[0].slice(0, 120) || `Slayt ${idx + 1}`,
-    body: lines.slice(1).join('\n\n') || lines[0].split('\n').slice(1).join('\n'),
-    notes: '',
-    bgColor: '#1e293b',
-    textColor: '#f8fafc',
-  }));
-
-  if (slides.length === 0) {
-    slides.push({
-      id: crypto.randomUUID(),
-      title: stripExtension(file.name),
-      body: 'Eski .ppt dosyasından okunabilir metin bulunamadı. Slaytları buradan düzenleyip .pptx olarak kaydedebilirsin.',
-      notes: '',
-      bgColor: '#1e293b',
-      textColor: '#f8fafc',
-    });
-  }
-
-  return { slides };
 }
 
 export async function importFilesIntoWorkspace(
@@ -226,7 +148,7 @@ export async function importFilesIntoWorkspace(
       icon = '📙';
       tags.push('powerpoint');
       const pres =
-        ext === 'ppt' ? await parseLegacyPptToSlides(file) : await parsePptxFull(file);
+        ext === 'ppt' ? await parseLegacyPptFull(file) : await parsePptxFull(file);
       content = JSON.stringify(pres);
       plainText = pres.slides.map((s) => `${s.title} ${s.body}`).join(' ');
       fileId = crypto.randomUUID();

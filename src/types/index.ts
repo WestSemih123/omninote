@@ -198,14 +198,27 @@ export interface SpreadsheetData {
   activeSheet: number;
 }
 
+export interface SlideTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontSize?: number; // pt
+  color?: string;
+  fontFamily?: string;
+}
+
 export interface SlideTextParagraph {
   text: string;
+  runs?: SlideTextRun[];
   bold?: boolean;
   italic?: boolean;
   fontSize?: number; // pt
   color?: string;
   align?: 'left' | 'center' | 'right';
   bullet?: boolean;
+  bulletChar?: string;
+  level?: number;
 }
 
 export interface SlideChartSeries {
@@ -215,10 +228,16 @@ export interface SlideChartSeries {
 }
 
 export interface SlideChartData {
-  chartType: 'bar' | 'stackedBar' | 'line' | 'pie';
+  chartType: 'bar' | 'stackedBar' | 'horizontalBar' | 'line' | 'pie';
   title?: string;
   categories: string[];
   series: SlideChartSeries[];
+  numFmt?: string;
+  showDataLabels?: boolean;
+  showStackedTotals?: boolean;
+  yMin?: number;
+  yMax?: number;
+  yMajorUnit?: number;
 }
 
 export interface SlideTableCell {
@@ -226,6 +245,10 @@ export interface SlideTableCell {
   bgColor?: string;
   textColor?: string;
   bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+  colSpan?: number;
+  rowSpan?: number;
+  borderColor?: string;
 }
 
 export interface SlideElement {
@@ -235,14 +258,16 @@ export interface SlideElement {
   y: number; // % 0..100
   w: number; // % 0..100
   h: number; // % 0..100
-  // text
+  rotation?: number; // degrees
   paragraphs?: SlideTextParagraph[];
   fillColor?: string;
-  // image
+  strokeColor?: string;
+  strokeWidth?: number;
+  borderRadius?: number;
+  valign?: 'top' | 'middle' | 'bottom';
   src?: string;
-  // table
   tableRows?: SlideTableCell[][];
-  // chart
+  colWidths?: number[];
   chart?: SlideChartData;
 }
 
@@ -252,6 +277,8 @@ export interface SlideItem {
   body: string;
   notes: string;
   bgColor: string;
+  bgImage?: string;
+  bgGradient?: string;
   textColor: string;
   imageDataUrl?: string;
   elements?: SlideElement[];
