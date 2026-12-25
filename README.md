@@ -32,7 +32,3 @@ npm run dev
 npm run build
 npm run preview
 ```
-
-## Yayınlama (Deploy)
-
-Bu proje tamamen statik bir SPA + PWA uygulamasıdır; `dist/` klasörünü **Vercel**, **Netlify** veya **GitHub Pages** üzerinde ücretsiz yayınlayabilirsin.
