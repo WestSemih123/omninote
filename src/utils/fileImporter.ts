@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { db } from '../db/database';
 import { parsePptxFull } from './pptxParser';
 import { parseLegacyPptFull } from './pptLegacyParser';
+import { parseLegacyDocToHtml } from './docLegacyParser';
 import type {
   ImageEditData,
   NoteType,
@@ -80,20 +81,10 @@ export async function importFilesIntoWorkspace(
           content = result.value || '<p></p>';
           plainText = result.value.replace(/<[^>]+>/g, ' ').trim();
         } else {
-          // Best-effort readable text extraction for legacy .doc
-          const raw = new TextDecoder('utf-16le', { fatal: false }).decode(arrayBuffer);
-          const readable = raw
-            .replace(/[^\p{L}\p{N}\s.,;:!?'"()-]/gu, ' ')
-            .replace(/\s{2,}/g, '\n')
-            .trim()
-            .slice(0, 15000);
-          content = readable
-            ? readable
-                .split('\n')
-                .map((l) => `<p>${l}</p>`)
-                .join('')
-            : `<p>${title}</p>`;
-          plainText = readable || title;
+          // Full MS-DOC binary OLE2 parser (Piece Table, Chpx/Papx formatting, tables, lists, hyperlinks, EMF charts & JPEG/PNG images)
+          const parsed = await parseLegacyDocToHtml(file);
+          content = parsed.html;
+          plainText = parsed.plainText;
         }
       } catch {
         content = `<p>${title}</p>`;
