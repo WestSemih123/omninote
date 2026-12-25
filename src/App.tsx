@@ -412,7 +412,7 @@ export const App: React.FC = () => {
             <Upload size={36} style={{ color: 'var(--accent)' }} />
             <div className="text-lg font-bold">Dosyaları Buraya Bırak</div>
             <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              PDF, Word (.docx), Excel (.xlsx/.csv), PowerPoint (.pptx), Fotoğraf, Video, Markdown
+              PDF, Word (.doc/.docx/.odt/.rtf), Excel (.xls/.xlsx/.ods/.csv), PowerPoint (.ppt/.pptx/.odp), Fotoğraf, Video, .txt, .md
             </div>
           </div>
         </div>

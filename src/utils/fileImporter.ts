@@ -4,18 +4,19 @@ import { db } from '../db/database';
 import { parsePptxFull } from './pptxParser';
 import { parseLegacyPptFull } from './pptLegacyParser';
 import { parseLegacyDocToHtml } from './docLegacyParser';
+import { parseRtfToHtml, parseTxtFileToHtml } from './rtfParser';
+import { parseOdpFull, parseOdtToHtml } from './odfParser';
 import type {
   ImageEditData,
   NoteType,
   PdfMetaData,
   PresentationData,
-  SlideItem,
   SpreadsheetData,
   VideoMetaData,
 } from '../types';
 
 export const ACCEPTED_IMPORT_EXTENSIONS =
-  '.pdf,.doc,.docx,.xlsx,.xls,.csv,.ppt,.pptx,.pptm,.ppsx,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp4,.webm,.mov,.ogg,.md,.txt';
+  '.pdf,.doc,.docx,.odt,.rtf,.xlsx,.xls,.ods,.csv,.ppt,.pptx,.pptm,.ppsx,.odp,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp4,.webm,.mov,.ogg,.md,.txt';
 
 function stripExtension(name: string): string {
   return name.replace(/\.[^/.]+$/, '');
@@ -70,16 +71,24 @@ export async function importFilesIntoWorkspace(
       });
       const meta: PdfMetaData = { annotations: [], strokes: [], rotations: {}, deletedPages: [] };
       content = JSON.stringify(meta);
-    } else if (ext === 'docx' || ext === 'doc') {
+    } else if (ext === 'docx' || ext === 'doc' || ext === 'odt' || ext === 'rtf') {
       type = 'word';
       icon = '📘';
-      tags.push('word');
+      tags.push(ext === 'odt' ? 'odt' : ext === 'rtf' ? 'rtf' : 'word');
       try {
-        const arrayBuffer = await file.arrayBuffer();
         if (ext === 'docx') {
+          const arrayBuffer = await file.arrayBuffer();
           const result = await mammoth.convertToHtml({ arrayBuffer });
           content = result.value || '<p></p>';
           plainText = result.value.replace(/<[^>]+>/g, ' ').trim();
+        } else if (ext === 'odt') {
+          const parsed = await parseOdtToHtml(file);
+          content = parsed.html;
+          plainText = parsed.plainText;
+        } else if (ext === 'rtf') {
+          const parsed = await parseRtfToHtml(file);
+          content = parsed.html;
+          plainText = parsed.plainText;
         } else {
           // Full MS-DOC binary OLE2 parser (Piece Table, Chpx/Papx formatting, tables, lists, hyperlinks, EMF charts & JPEG/PNG images)
           const parsed = await parseLegacyDocToHtml(file);
@@ -95,35 +104,50 @@ export async function importFilesIntoWorkspace(
         workspaceId,
         name: file.name,
         mimeType:
-          mime || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          mime ||
+          (ext === 'odt'
+            ? 'application/vnd.oasis.opendocument.text'
+            : ext === 'rtf'
+              ? 'application/rtf'
+              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
         size: file.size,
         blob: file,
         createdAt: now,
         updatedAt: now,
       });
-    } else if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') {
+    } else if (ext === 'xlsx' || ext === 'xls' || ext === 'ods' || ext === 'csv') {
       type = 'spreadsheet';
       icon = '📗';
-      tags.push('excel');
+      tags.push(ext === 'ods' ? 'ods' : 'excel');
       const arrayBuffer = await file.arrayBuffer();
-      const wb = XLSX.read(arrayBuffer, { type: 'array' });
+      const wb = XLSX.read(arrayBuffer, { type: 'array', cellFormula: true });
       const sheets = wb.SheetNames.map((sheetName) => {
         const ws = wb.Sheets[sheetName];
-        const rawRows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-        const rows = rawRows.map((r) =>
-          Array.isArray(r) ? r.map((cell) => String(cell ?? '')) : []
-        );
-        // Ensure minimum 12 rows x 6 cols for comfortable editing
-        const maxCols = Math.max(6, ...rows.map((r) => r.length));
-        const normalized = rows.map((r) => {
-          const copy = [...r];
-          while (copy.length < maxCols) copy.push('');
-          return copy;
-        });
-        while (normalized.length < 12) {
-          normalized.push(Array(maxCols).fill(''));
+        const ref = ws['!ref'];
+        const rows: string[][] = [];
+        if (ref) {
+          const range = XLSX.utils.decode_range(ref);
+          const totalRows = Math.max(12, range.e.r + 1);
+          const totalCols = Math.max(6, range.e.c + 1);
+          for (let r = 0; r < totalRows; r++) {
+            const row: string[] = [];
+            for (let c = 0; c < totalCols; c++) {
+              const addr = XLSX.utils.encode_cell({ r, c });
+              const wsCell = ws[addr];
+              if (wsCell && typeof wsCell.f === 'string' && wsCell.f.trim()) {
+                row.push(wsCell.f.startsWith('=') ? wsCell.f : `=${wsCell.f}`);
+              } else if (wsCell && wsCell.v !== undefined && wsCell.v !== null) {
+                row.push(String(wsCell.w ?? wsCell.v));
+              } else {
+                row.push('');
+              }
+            }
+            rows.push(row);
+          }
+        } else {
+          for (let r = 0; r < 12; r++) rows.push(Array(6).fill(''));
         }
-        return { name: sheetName, rows: normalized };
+        return { name: sheetName, rows };
       });
       const data: SpreadsheetData = {
         sheets:
@@ -134,12 +158,16 @@ export async function importFilesIntoWorkspace(
       };
       content = JSON.stringify(data);
       plainText = sheets.map((s) => s.rows.flat().join(' ')).join(' ').slice(0, 5000);
-    } else if (ext === 'pptx' || ext === 'pptm' || ext === 'ppsx' || ext === 'ppt') {
+    } else if (ext === 'pptx' || ext === 'pptm' || ext === 'ppsx' || ext === 'ppt' || ext === 'odp') {
       type = 'presentation';
       icon = '📙';
-      tags.push('powerpoint');
+      tags.push(ext === 'odp' ? 'odp' : 'powerpoint');
       const pres =
-        ext === 'ppt' ? await parseLegacyPptFull(file) : await parsePptxFull(file);
+        ext === 'odp'
+          ? await parseOdpFull(file)
+          : ext === 'ppt'
+            ? await parseLegacyPptFull(file)
+            : await parsePptxFull(file);
       content = JSON.stringify(pres);
       plainText = pres.slides.map((s) => `${s.title} ${s.body}`).join(' ');
       fileId = crypto.randomUUID();
@@ -147,7 +175,11 @@ export async function importFilesIntoWorkspace(
         id: fileId,
         workspaceId,
         name: file.name,
-        mimeType: mime || 'application/vnd.ms-powerpoint',
+        mimeType:
+          mime ||
+          (ext === 'odp'
+            ? 'application/vnd.oasis.opendocument.presentation'
+            : 'application/vnd.ms-powerpoint'),
         size: file.size,
         blob: file,
         createdAt: now,
@@ -207,13 +239,21 @@ export async function importFilesIntoWorkspace(
         notes: '',
       };
       content = JSON.stringify(videoMeta);
+    } else if (ext === 'txt' || mime === 'text/plain') {
+      // Plain text (.txt) -> properly escaped multi-paragraph HTML with UTF-8 / TR encoding support
+      type = 'note';
+      icon = '📄';
+      const parsed = await parseTxtFileToHtml(file);
+      content = parsed.html;
+      plainText = parsed.plainText;
+      tags.push('txt');
     } else {
-      // Markdown or plain text
+      // Markdown or other text files
       type = 'note';
       icon = '📝';
-      const text = await file.text();
-      content = text;
-      plainText = text;
+      const parsed = await parseTxtFileToHtml(file);
+      content = ext === 'md' ? parsed.plainText : parsed.html;
+      plainText = parsed.plainText;
       if (ext === 'md') tags.push('markdown');
     }
 
