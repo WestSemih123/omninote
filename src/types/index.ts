@@ -198,6 +198,54 @@ export interface SpreadsheetData {
   activeSheet: number;
 }
 
+export interface SlideTextParagraph {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  fontSize?: number; // pt
+  color?: string;
+  align?: 'left' | 'center' | 'right';
+  bullet?: boolean;
+}
+
+export interface SlideChartSeries {
+  name: string;
+  color: string;
+  values: number[];
+}
+
+export interface SlideChartData {
+  chartType: 'bar' | 'stackedBar' | 'line' | 'pie';
+  title?: string;
+  categories: string[];
+  series: SlideChartSeries[];
+}
+
+export interface SlideTableCell {
+  text: string;
+  bgColor?: string;
+  textColor?: string;
+  bold?: boolean;
+}
+
+export interface SlideElement {
+  id: string;
+  kind: 'text' | 'image' | 'table' | 'chart' | 'shape';
+  x: number; // % 0..100
+  y: number; // % 0..100
+  w: number; // % 0..100
+  h: number; // % 0..100
+  // text
+  paragraphs?: SlideTextParagraph[];
+  fillColor?: string;
+  // image
+  src?: string;
+  // table
+  tableRows?: SlideTableCell[][];
+  // chart
+  chart?: SlideChartData;
+}
+
 export interface SlideItem {
   id: string;
   title: string;
@@ -206,10 +254,13 @@ export interface SlideItem {
   bgColor: string;
   textColor: string;
   imageDataUrl?: string;
+  elements?: SlideElement[];
 }
 
 export interface PresentationData {
   slides: SlideItem[];
+  slideWidth?: number; // aspect ratio units (e.g. 960)
+  slideHeight?: number; // aspect ratio units (e.g. 720 for 4:3, 540 for 16:9)
 }
 
 export interface PdfAnnotation {

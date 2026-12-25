@@ -1,7 +1,7 @@
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
-import JSZip from 'jszip';
 import { db } from '../db/database';
+import { parsePptxFull } from './pptxParser';
 import type {
   ImageEditData,
   NoteType,
@@ -24,117 +24,6 @@ function getExt(name: string): string {
   return parts.length > 1 ? parts[parts.length - 1] : '';
 }
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
-}
-
-function guessImageMime(path: string): string {
-  const lower = path.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  return 'image/jpeg';
-}
-
-async function parsePptxToSlides(file: File): Promise<PresentationData> {
-  const slides: SlideItem[] = [];
-  try {
-    const zip = await JSZip.loadAsync(await file.arrayBuffer());
-    const slideFiles = Object.keys(zip.files)
-      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
-      .sort((a, b) => {
-        const na = parseInt(a.match(/slide(\d+)\.xml/i)?.[1] ?? '0', 10);
-        const nb = parseInt(b.match(/slide(\d+)\.xml/i)?.[1] ?? '0', 10);
-        return na - nb;
-      });
-
-    const parser = new DOMParser();
-
-    for (let i = 0; i < slideFiles.length; i++) {
-      const slidePath = slideFiles[i];
-      const slideNum = slidePath.match(/slide(\d+)\.xml/i)?.[1] ?? String(i + 1);
-      const xmlText = await zip.files[slidePath].async('string');
-      const doc = parser.parseFromString(xmlText, 'application/xml');
-
-      // Namespace-safe extraction of paragraphs & text runs
-      const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
-      const lines: string[] = [];
-      for (const p of paragraphs) {
-        const runs = Array.from(p.getElementsByTagNameNS('*', 't')).map((t) => t.textContent ?? '');
-        const line = runs.join('').trim();
-        if (line) lines.push(line);
-      }
-
-      // Extract first embedded slide image from slide rels if present
-      let imageDataUrl: string | undefined;
-      const relsPath = `ppt/slides/_rels/slide${slideNum}.xml.rels`;
-      if (zip.files[relsPath]) {
-        const relsXml = await zip.files[relsPath].async('string');
-        const relsDoc = parser.parseFromString(relsXml, 'application/xml');
-        const rels = Array.from(relsDoc.getElementsByTagName('Relationship'));
-        for (const rel of rels) {
-          const target = rel.getAttribute('Target') ?? '';
-          if (/\.(png|jpe?g|gif|webp)$/i.test(target)) {
-            const mediaName = target.replace(/^(\.\.\/)+/, 'ppt/').replace(/^ppt\/ppt\//, 'ppt/');
-            const mediaFile = zip.files[mediaName];
-            if (mediaFile) {
-              const bytes = await mediaFile.async('uint8array');
-              imageDataUrl = `data:${guessImageMime(mediaName)};base64,${uint8ToBase64(bytes)}`;
-              break;
-            }
-          }
-        }
-      }
-
-      // Extract speaker notes if present
-      let notes = '';
-      const notesPath = `ppt/notesSlides/notesSlide${slideNum}.xml`;
-      if (zip.files[notesPath]) {
-        const notesXml = await zip.files[notesPath].async('string');
-        const notesDoc = parser.parseFromString(notesXml, 'application/xml');
-        notes = Array.from(notesDoc.getElementsByTagNameNS('*', 't'))
-          .map((t) => t.textContent ?? '')
-          .join(' ')
-          .trim();
-      }
-
-      const title = lines[0] ?? `Slayt ${i + 1}`;
-      const body = lines.slice(1).join('\n');
-
-      slides.push({
-        id: crypto.randomUUID(),
-        title,
-        body,
-        notes,
-        bgColor: '#1e293b',
-        textColor: '#f8fafc',
-        imageDataUrl,
-      });
-    }
-  } catch {
-    // Fallback below
-  }
-
-  if (slides.length === 0) {
-    slides.push({
-      id: crypto.randomUUID(),
-      title: stripExtension(file.name),
-      body: 'Slayt içeriğini buradan düzenleyebilirsin.',
-      notes: '',
-      bgColor: '#1e293b',
-      textColor: '#f8fafc',
-    });
-  }
-
-  return { slides };
-}
-
 // Parse legacy PowerPoint 97-2003 (.ppt) binary files directly in the browser
 async function parseLegacyPptToSlides(file: File): Promise<PresentationData> {
   const buf = await file.arrayBuffer();
@@ -142,7 +31,7 @@ async function parseLegacyPptToSlides(file: File): Promise<PresentationData> {
 
   // If the .ppt file is actually a ZIP-based .pptx renamed to .ppt, parse as .pptx!
   if (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
-    return parsePptxToSlides(file);
+    return parsePptxFull(file);
   }
 
   const view = new DataView(buf);
@@ -337,7 +226,7 @@ export async function importFilesIntoWorkspace(
       icon = '📙';
       tags.push('powerpoint');
       const pres =
-        ext === 'ppt' ? await parseLegacyPptToSlides(file) : await parsePptxToSlides(file);
+        ext === 'ppt' ? await parseLegacyPptToSlides(file) : await parsePptxFull(file);
       content = JSON.stringify(pres);
       plainText = pres.slides.map((s) => `${s.title} ${s.body}`).join(' ');
       fileId = crypto.randomUUID();
