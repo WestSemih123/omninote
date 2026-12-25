@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, LayoutTemplate } from 'lucide-react';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
@@ -10,6 +10,18 @@ export const TemplatesModal: React.FC = () => {
   const activeWorkspaceId = useAppStore((s) => s.activeWorkspaceId);
   const openNote = useAppStore((s) => s.openNote);
   const setMainView = useAppStore((s) => s.setMainView);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, setOpen]);
 
   if (!open) return null;
 

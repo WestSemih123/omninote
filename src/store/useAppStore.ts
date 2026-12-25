@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { db } from '../db/database';
 import { DEFAULT_APPEARANCE } from '../themes/presets';
 import { createBlankContentForType, importFilesIntoWorkspace } from '../utils/fileImporter';
+import { BUILTIN_TEMPLATES, renderTemplateVariables } from '../utils/templates';
 import type {
   AppearanceSettings,
   MainViewMode,
@@ -28,6 +29,7 @@ interface AppState {
   // Modals
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
+  settingsTab: 'themes' | 'layout' | 'typography' | 'css' | 'shortcuts';
   workspaceModalOpen: boolean;
   tutorialOpen: boolean;
   backupModalOpen: boolean;
@@ -35,6 +37,8 @@ interface AppState {
   quickCaptureOpen: boolean;
   remindersModalOpen: boolean;
   aiModalOpen: boolean;
+  shortcutsModalOpen: boolean;
+  isRecordingShortcut: boolean;
 
   // Appearance
   appearance: AppearanceSettings;
@@ -60,9 +64,14 @@ interface AppState {
   toggleSplitWithCurrent: () => void;
   closeTab: (tabId: string) => void;
   setActiveTab: (tabId: string) => void;
+  nextTab: () => void;
+  prevTab: () => void;
   setZenMode: (zen: boolean) => void;
 
   createNote: (opts?: { parentId?: string | null; type?: NoteType; title?: string }) => Promise<string>;
+  openOrCreateDailyNote: () => Promise<string>;
+  toggleFavoriteActiveNote: () => Promise<void>;
+  togglePinActiveNote: () => Promise<void>;
   importFiles: (files: FileList | File[], parentId?: string | null) => Promise<void>;
   duplicateNote: (noteId: string) => Promise<string | null>;
   moveToTrash: (noteId: string) => Promise<void>;
@@ -72,7 +81,8 @@ interface AppState {
 
   // Modals
   setCommandPaletteOpen: (open: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, tab?: 'themes' | 'layout' | 'typography' | 'css' | 'shortcuts') => void;
+  setSettingsTab: (tab: 'themes' | 'layout' | 'typography' | 'css' | 'shortcuts') => void;
   setWorkspaceModalOpen: (open: boolean) => void;
   setTutorialOpen: (open: boolean) => void;
   setBackupModalOpen: (open: boolean) => void;
@@ -80,6 +90,8 @@ interface AppState {
   setQuickCaptureOpen: (open: boolean) => void;
   setRemindersModalOpen: (open: boolean) => void;
   setAiModalOpen: (open: boolean) => void;
+  setShortcutsModalOpen: (open: boolean) => void;
+  setIsRecordingShortcut: (recording: boolean) => void;
 
   // Appearance
   updateAppearance: (patch: Partial<AppearanceSettings>) => Promise<void>;
@@ -101,6 +113,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   commandPaletteOpen: false,
   settingsOpen: false,
+  settingsTab: 'themes',
   workspaceModalOpen: false,
   tutorialOpen: false,
   backupModalOpen: false,
@@ -108,6 +121,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   quickCaptureOpen: false,
   remindersModalOpen: false,
   aiModalOpen: false,
+  shortcutsModalOpen: false,
+  isRecordingShortcut: false,
 
   appearance: DEFAULT_APPEARANCE,
 
@@ -216,6 +231,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setActiveTab: (tabId) => set({ activeTabId: tabId }),
+  nextTab: () => {
+    const { tabs, activeTabId } = get();
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex((t) => t.id === activeTabId);
+    const next = tabs[(idx + 1 + tabs.length) % tabs.length];
+    if (next) set({ activeTabId: next.id, mainView: 'editor' });
+  },
+  prevTab: () => {
+    const { tabs, activeTabId } = get();
+    if (tabs.length < 2) return;
+    const idx = tabs.findIndex((t) => t.id === activeTabId);
+    const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+    if (prev) set({ activeTabId: prev.id, mainView: 'editor' });
+  },
   setZenMode: (zen) => set({ zenMode: zen, sidebarOpen: zen ? false : true }),
 
   createNote: async (opts = {}) => {
@@ -254,6 +283,68 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     openNote(id, true);
     return id;
+  },
+
+  openOrCreateDailyNote: async () => {
+    const { activeWorkspaceId, openNote, setMainView } = get();
+    const today = new Date().toISOString().slice(0, 10);
+    const title = `Günlük — ${today}`;
+    const existing = await db.notes
+      .where('workspaceId')
+      .equals(activeWorkspaceId)
+      .filter((n) => !n.deletedAt && n.title === title)
+      .first();
+    if (existing) {
+      openNote(existing.id);
+      setMainView('editor');
+      return existing.id;
+    }
+    const dailyTpl = BUILTIN_TEMPLATES[0];
+    const html = renderTemplateVariables(dailyTpl.content);
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    await db.notes.add({
+      id,
+      workspaceId: activeWorkspaceId,
+      parentId: null,
+      type: 'note',
+      title,
+      icon: '☀️',
+      cover: null,
+      content: html,
+      plainText: html.replace(/<[^>]+>/g, ' '),
+      tags: ['günlük'],
+      dueDate: today,
+      isFavorite: false,
+      isPinned: false,
+      isLocked: false,
+      order: 0,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    openNote(id, true);
+    setMainView('editor');
+    return id;
+  },
+
+  toggleFavoriteActiveNote: async () => {
+    const { tabs, activeTabId } = get();
+    const noteId = tabs.find((t) => t.id === activeTabId)?.noteId;
+    if (!noteId) return;
+    const note = await db.notes.get(noteId);
+    if (!note) return;
+    await db.notes.update(noteId, { isFavorite: !note.isFavorite, updatedAt: Date.now() });
+  },
+
+  togglePinActiveNote: async () => {
+    const { tabs, activeTabId } = get();
+    const noteId = tabs.find((t) => t.id === activeTabId)?.noteId;
+    if (!noteId) return;
+    const note = await db.notes.get(noteId);
+    if (!note) return;
+    await db.notes.update(noteId, { isPinned: !note.isPinned, updatedAt: Date.now() });
   },
 
   importFiles: async (files, parentId = null) => {
@@ -354,7 +445,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSettingsOpen: (open, tab) =>
+    set((s) => ({
+      settingsOpen: open,
+      settingsTab: tab ?? (open ? s.settingsTab : 'themes'),
+      isRecordingShortcut: open ? s.isRecordingShortcut : false,
+    })),
+  setSettingsTab: (tab) => set({ settingsTab: tab, isRecordingShortcut: false }),
   setWorkspaceModalOpen: (open) => set({ workspaceModalOpen: open }),
   setTutorialOpen: (open) => set({ tutorialOpen: open }),
   setBackupModalOpen: (open) => set({ backupModalOpen: open }),
@@ -362,6 +459,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setQuickCaptureOpen: (open) => set({ quickCaptureOpen: open }),
   setRemindersModalOpen: (open) => set({ remindersModalOpen: open }),
   setAiModalOpen: (open) => set({ aiModalOpen: open }),
+  setShortcutsModalOpen: (open) => set({ shortcutsModalOpen: open }),
+  setIsRecordingShortcut: (recording) => set({ isRecordingShortcut: recording }),
 
   updateAppearance: async (patch) => {
     const next = { ...get().appearance, ...patch };

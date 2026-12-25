@@ -13,11 +13,13 @@ import {
   ShieldCheck,
   Bell,
   Sparkles,
+  Keyboard,
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { t } from '../../i18n/translations';
 import { DEFAULT_LAYOUT } from '../../themes/presets';
+import { formatShortcutLabel, resolveShortcuts } from '../../utils/shortcuts';
 import { PomodoroWidget } from './PomodoroWidget';
 
 export const TabBar: React.FC = () => {
@@ -38,10 +40,13 @@ export const TabBar: React.FC = () => {
   const setBackupModalOpen = useAppStore((s) => s.setBackupModalOpen);
   const setRemindersModalOpen = useAppStore((s) => s.setRemindersModalOpen);
   const setAiModalOpen = useAppStore((s) => s.setAiModalOpen);
+  const setShortcutsModalOpen = useAppStore((s) => s.setShortcutsModalOpen);
   const setMainView = useAppStore((s) => s.setMainView);
   const appearance = useAppStore((s) => s.appearance);
   const lang = appearance.language;
   const layout = { ...DEFAULT_LAYOUT, ...(appearance.layout ?? {}) };
+  const sc = resolveShortcuts(appearance.shortcuts);
+  const hint = (combo: string) => (combo ? ` (${formatShortcutLabel(combo)})` : '');
 
   const noteIds = tabs.map((tab) => tab.noteId);
   const tabNotes =
@@ -111,7 +116,7 @@ export const TabBar: React.FC = () => {
           <button
             type="button"
             onClick={() => void createNote({ type: 'note' })}
-            title={t(lang, 'newNote')}
+            title={`${t(lang, 'newNote')}${hint(sc.newNote)}`}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
           >
@@ -125,7 +130,7 @@ export const TabBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setAiModalOpen(true)}
-          title="AI Asistanı (Gemini / OpenAI)"
+          title={`AI Asistanı (Gemini / OpenAI)${hint(sc.openAiAssistant)}`}
           className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
         >
@@ -139,7 +144,7 @@ export const TabBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setRemindersModalOpen(true)}
-            title={t(lang, 'showReminders')}
+            title={`${t(lang, 'showReminders')}${hint(sc.openReminders)}`}
             className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-secondary)' }}
           >
@@ -151,7 +156,7 @@ export const TabBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setQuickCaptureOpen(true)}
-            title={t(lang, 'showQuickCapture')}
+            title={`${t(lang, 'showQuickCapture')}${hint(sc.quickCapture)}`}
             className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--warning)' }}
           >
@@ -162,7 +167,7 @@ export const TabBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setBackupModalOpen(true)}
-          title={t(lang, 'encryptedBackup')}
+          title={`${t(lang, 'encryptedBackup')}${hint(sc.openBackup)}`}
           className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           style={{ color: 'var(--success)' }}
         >
@@ -171,19 +176,31 @@ export const TabBar: React.FC = () => {
 
         <button
           type="button"
+          onClick={() => setShortcutsModalOpen(true)}
+          title={`${t(lang, 'shortcutsTab')}${hint(sc.openShortcutsHelp)}`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <Keyboard size={15} />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
+          title={`${t(lang, 'commandPalette')}${hint(sc.commandPalette)}`}
           className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           style={{ color: 'var(--text-secondary)' }}
         >
           <Command size={13} />
-          <span className="hidden sm:inline">Ctrl+K</span>
+          {sc.commandPalette && (
+            <span className="hidden sm:inline">{formatShortcutLabel(sc.commandPalette)}</span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={toggleSplitWithCurrent}
-          title={splitNoteId ? t(lang, 'closeSplit') : t(lang, 'splitView')}
+          title={`${splitNoteId ? t(lang, 'closeSplit') : t(lang, 'splitView')}${hint(sc.toggleSplitView)}`}
           className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer"
           style={{
             backgroundColor: splitNoteId ? 'var(--accent-soft)' : 'transparent',
@@ -196,7 +213,7 @@ export const TabBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setZenMode(!zenMode)}
-          title={zenMode ? t(lang, 'exitZen') : t(lang, 'zenMode')}
+          title={`${zenMode ? t(lang, 'exitZen') : t(lang, 'zenMode')}${hint(sc.toggleZenMode)}`}
           className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer"
           style={{
             backgroundColor: zenMode ? 'var(--accent-soft)' : 'transparent',

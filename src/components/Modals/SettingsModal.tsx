@@ -15,11 +15,27 @@ import {
   Globe,
   Keyboard,
   Layout,
+  RotateCcw,
+  Search,
+  AlertTriangle,
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { ACCENT_SWATCHES, BUILTIN_THEMES, DEFAULT_LAYOUT, resolveTheme } from '../../themes/presets';
 import { t } from '../../i18n/translations';
+import {
+  DEFAULT_SHORTCUTS,
+  eventToShortcutCombo,
+  findShortcutConflict,
+  formatShortcutLabel,
+  formatShortcutParts,
+  isValidGlobalCombo,
+  resolveShortcuts,
+  SHORTCUT_CATEGORY_LABELS,
+  SHORTCUT_DEFINITIONS,
+  type ShortcutActionId,
+  type ShortcutCategoryId,
+} from '../../utils/shortcuts';
 import type {
   CornerRadiusStyle,
   FontFamily,
@@ -33,23 +49,103 @@ import type {
 export const SettingsModal: React.FC = () => {
   const open = useAppStore((s) => s.settingsOpen);
   const setOpen = useAppStore((s) => s.setSettingsOpen);
+  const activeTab = useAppStore((s) => s.settingsTab);
+  const setActiveTab = useAppStore((s) => s.setSettingsTab);
+  const setIsRecordingShortcut = useAppStore((s) => s.setIsRecordingShortcut);
   const appearance = useAppStore((s) => s.appearance);
   const updateAppearance = useAppStore((s) => s.updateAppearance);
   const lang = appearance.language;
 
   const customThemes = useLiveQuery(() => db.customThemes.toArray(), []) ?? [];
-  const [activeTab, setActiveTab] = useState<'themes' | 'layout' | 'typography' | 'css' | 'shortcuts'>('themes');
   const [customThemeName, setCustomThemeName] = useState('');
+  const [shortcutSearch, setShortcutSearch] = useState('');
+  const [shortcutCategory, setShortcutCategory] = useState<ShortcutCategoryId | 'all'>('all');
+  const [recordingId, setRecordingId] = useState<ShortcutActionId | null>(null);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<{
+    targetId: ShortcutActionId;
+    conflictId: ShortcutActionId;
+    combo: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const stopRecording = () => {
+    setRecordingId(null);
+    setRecordError(null);
+    setIsRecordingShortcut(false);
+  };
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setRecordingId(null);
+      setRecordError(null);
+      setPendingConflict(null);
+      setIsRecordingShortcut(false);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (recordingId) return;
       if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, setOpen]);
+  }, [open, recordingId, setOpen, setIsRecordingShortcut]);
+
+  // Live key-combination recorder while recordingId is active
+  useEffect(() => {
+    if (!open || !recordingId) return;
+    setIsRecordingShortcut(true);
+
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === 'Escape') {
+        stopRecording();
+        return;
+      }
+
+      // Backspace/Delete alone clears/disables the shortcut
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const resolved = resolveShortcuts(appearance.shortcuts);
+        void updateAppearance({ shortcuts: { ...resolved, [recordingId]: '' } });
+        setPendingConflict(null);
+        stopRecording();
+        return;
+      }
+
+      const combo = eventToShortcutCombo(e);
+      if (!combo) return; // only modifier held so far
+
+      if (!isValidGlobalCombo(combo)) {
+        setRecordError(
+          lang === 'tr'
+            ? 'Ctrl, Alt veya F1–F12 içeren bir tuş kombinasyonu seç (ör. Alt+G veya Ctrl+Shift+M).'
+            : lang === 'de'
+              ? 'Bitte kombiniere mit Strg, Alt oder nutze F1–F12 (z. B. Alt+G).'
+              : 'Use a combo with Ctrl, Alt, or F1–F12 (e.g. Alt+G or Ctrl+Shift+M).'
+        );
+        return;
+      }
+
+      const resolved = resolveShortcuts(appearance.shortcuts);
+      const conflictId = findShortcutConflict(resolved, recordingId, combo);
+      if (conflictId) {
+        setPendingConflict({ targetId: recordingId, conflictId, combo });
+        stopRecording();
+        return;
+      }
+
+      void updateAppearance({ shortcuts: { ...resolved, [recordingId]: combo } });
+      setPendingConflict(null);
+      stopRecording();
+    };
+
+    window.addEventListener('keydown', onCapture, true);
+    return () => {
+      window.removeEventListener('keydown', onCapture, true);
+    };
+  }, [open, recordingId, appearance.shortcuts, lang, updateAppearance, setIsRecordingShortcut]);
 
   if (!open) return null;
 
@@ -678,52 +774,323 @@ export const SettingsModal: React.FC = () => {
           )}
 
           {activeTab === 'shortcuts' && (() => {
-            const sc = {
-              commandPalette: 'k',
-              quickCapture: 'n',
-              toggleSidebar: '\\',
-              openSettings: ',',
-              fullSearch: 'f',
-              ...(appearance.shortcuts ?? {}),
-            };
-            const rows: { key: keyof typeof sc; label: string; prefix: string }[] = [
-              { key: 'commandPalette', label: 'Komut Paleti', prefix: 'Ctrl + ' },
-              { key: 'fullSearch', label: 'Gelişmiş Arama Ekranı', prefix: 'Ctrl + Shift + ' },
-              { key: 'quickCapture', label: 'Hızlı Yakalama (Quick Capture)', prefix: 'Ctrl + Shift + ' },
-              { key: 'toggleSidebar', label: 'Kenar Çubuğu Aç/Kapat', prefix: 'Ctrl + ' },
-              { key: 'openSettings', label: 'Tema & Ayarlar Stüdyosu', prefix: 'Ctrl + ' },
+            const sc = resolveShortcuts(appearance.shortcuts);
+            const categories: (ShortcutCategoryId | 'all')[] = [
+              'all',
+              'general',
+              'notes',
+              'layout',
+              'tabs',
+              'views',
             ];
+            const q = shortcutSearch.trim().toLowerCase();
+            const filtered = SHORTCUT_DEFINITIONS.filter((def) => {
+              if (shortcutCategory !== 'all' && def.category !== shortcutCategory) return false;
+              if (!q) return true;
+              const combo = sc[def.id] || '';
+              return (
+                def.labels[lang].toLowerCase().includes(q) ||
+                combo.toLowerCase().includes(q) ||
+                formatShortcutLabel(combo).toLowerCase().includes(q) ||
+                SHORTCUT_CATEGORY_LABELS[def.category][lang].toLowerCase().includes(q)
+              );
+            });
+
+            const modifiedCount = SHORTCUT_DEFINITIONS.filter(
+              (d) => sc[d.id] !== d.defaultCombo
+            ).length;
+
+            const conflictTargetDef = pendingConflict
+              ? SHORTCUT_DEFINITIONS.find((d) => d.id === pendingConflict.targetId)
+              : null;
+            const conflictOtherDef = pendingConflict
+              ? SHORTCUT_DEFINITIONS.find((d) => d.id === pendingConflict.conflictId)
+              : null;
+
             return (
-              <div className="space-y-3">
-                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Tek tuş harfini değiştirerek klavye kısayollarını kendine göre özelleştirebilirsin.
-                </p>
-                {rows.map((r) => (
+              <div className="space-y-4">
+                {/* Top Help & Reset Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {lang === 'tr'
+                      ? 'Herhangi bir kısayola tıkla ve istediğin tuş kombinasyonuna bas (Esc: iptal, Backspace: kaldır).'
+                      : lang === 'de'
+                        ? 'Klicke auf ein Tastenkürzel und drücke deine Wunschkombination (Esc: Abbruch, Backspace: löschen).'
+                        : 'Click any shortcut and press your desired key combination (Esc: cancel, Backspace: clear).'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopRecording();
+                      setPendingConflict(null);
+                      void updateAppearance({ shortcuts: { ...DEFAULT_SHORTCUTS } });
+                    }}
+                    disabled={modifiedCount === 0}
+                    className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
+                  >
+                    <RotateCcw size={12} />
+                    {lang === 'tr'
+                      ? `Varsayılana Sıfırla${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`
+                      : lang === 'de'
+                        ? `Zurücksetzen${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`
+                        : `Reset All${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`}
+                  </button>
+                </div>
+
+                {/* Search + Category Filter Pills */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <div
-                    key={r.key}
-                    className="flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs"
+                    className="flex flex-1 items-center gap-2 rounded-xl border px-3 py-1.5"
                     style={{ backgroundColor: 'var(--bg-primary)', borderColor: 'var(--border)' }}
                   >
-                    <span className="font-semibold">{r.label}</span>
-                    <div className="flex items-center gap-1.5">
-                      <span style={{ color: 'var(--text-muted)' }}>{r.prefix}</span>
-                      <input
-                        type="text"
-                        maxLength={1}
-                        value={sc[r.key].toUpperCase()}
-                        onChange={(e) => {
-                          const ch = e.target.value.toLowerCase();
-                          if (!ch) return;
-                          void updateAppearance({
-                            shortcuts: { ...sc, [r.key]: ch },
-                          });
+                    <Search size={13} style={{ color: 'var(--text-muted)' }} />
+                    <input
+                      type="text"
+                      value={shortcutSearch}
+                      onChange={(e) => setShortcutSearch(e.target.value)}
+                      placeholder={
+                        lang === 'tr'
+                          ? 'İşlem veya tuş ara (ör. Alt+N, Zen, Tab)...'
+                          : lang === 'de'
+                            ? 'Aktion oder Taste suchen...'
+                            : 'Search action or key (e.g. Alt+N, Zen, Tab)...'
+                      }
+                      className="w-full bg-transparent text-xs outline-none"
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {categories.map((cat) => {
+                    const active = shortcutCategory === cat;
+                    const label =
+                      cat === 'all'
+                        ? lang === 'tr'
+                          ? `Tümü (${SHORTCUT_DEFINITIONS.length})`
+                          : lang === 'de'
+                            ? `Alle (${SHORTCUT_DEFINITIONS.length})`
+                            : `All (${SHORTCUT_DEFINITIONS.length})`
+                        : SHORTCUT_CATEGORY_LABELS[cat][lang];
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setShortcutCategory(cat)}
+                        className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-primary)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border)',
+                          color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
                         }}
-                        className="w-10 rounded-lg border py-1 text-center font-mono font-bold uppercase outline-none"
-                        style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
-                      />
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Recording Hint / Error */}
+                {recordError && (
+                  <div
+                    className="flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium"
+                    style={{
+                      backgroundColor: 'var(--bg-primary)',
+                      borderColor: 'var(--warning)',
+                      color: 'var(--warning)',
+                    }}
+                  >
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span>{recordError}</span>
+                  </div>
+                )}
+
+                {/* Conflict Resolution Banner */}
+                {pendingConflict && conflictTargetDef && conflictOtherDef && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-primary)',
+                      borderColor: 'var(--warning)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle size={15} style={{ color: 'var(--warning)' }} className="shrink-0" />
+                      <span>
+                        <strong>{formatShortcutLabel(pendingConflict.combo)}</strong>{' '}
+                        {lang === 'tr'
+                          ? `zaten "${conflictOtherDef.labels[lang]}" için atanmış. "${conflictTargetDef.labels[lang]}" üzerine yazılsın mı?`
+                          : lang === 'de'
+                            ? `ist bereits "${conflictOtherDef.labels[lang]}" zugewiesen. Überschreiben?`
+                            : `is already assigned to "${conflictOtherDef.labels[lang]}". Reassign to "${conflictTargetDef.labels[lang]}"?`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void updateAppearance({
+                            shortcuts: {
+                              ...sc,
+                              [pendingConflict.conflictId]: '',
+                              [pendingConflict.targetId]: pendingConflict.combo,
+                            },
+                          });
+                          setPendingConflict(null);
+                        }}
+                        className="rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                      >
+                        {lang === 'tr' ? 'Üzerine Yaz' : lang === 'de' ? 'Überschreiben' : 'Reassign'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingConflict(null)}
+                        className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                        style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                      >
+                        {t(lang, 'cancel')}
+                      </button>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {/* Shortcut List */}
+                <div className="space-y-1.5">
+                  {filtered.map((def) => {
+                    const combo = sc[def.id];
+                    const parts = formatShortcutParts(combo);
+                    const isRecording = recordingId === def.id;
+                    const isModified = combo !== def.defaultCombo;
+                    return (
+                      <div
+                        key={def.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs transition-colors"
+                        style={{
+                          backgroundColor: isRecording ? 'var(--accent-soft)' : 'var(--bg-primary)',
+                          borderColor: isRecording ? 'var(--accent)' : 'var(--border)',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold truncate">{def.labels[lang]}</span>
+                            {isModified && (
+                              <span
+                                className="rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent)',
+                                }}
+                              >
+                                {lang === 'tr' ? 'Özel' : lang === 'de' ? 'Geändert' : 'Custom'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {SHORTCUT_CATEGORY_LABELS[def.category][lang]}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPendingConflict(null);
+                              setRecordError(null);
+                              if (isRecording) {
+                                stopRecording();
+                              } else {
+                                setRecordingId(def.id);
+                              }
+                            }}
+                            className="flex min-w-[116px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-all cursor-pointer"
+                            style={{
+                              backgroundColor: isRecording ? 'var(--accent)' : 'var(--bg-secondary)',
+                              borderColor: isRecording ? 'var(--accent)' : 'var(--border)',
+                              color: isRecording ? 'var(--accent-text)' : 'var(--text-primary)',
+                            }}
+                          >
+                            {isRecording ? (
+                              <span className="animate-pulse">
+                                {lang === 'tr'
+                                  ? 'Tuşlara bas...'
+                                  : lang === 'de'
+                                    ? 'Tasten drücken...'
+                                    : 'Press keys...'}
+                              </span>
+                            ) : parts.length > 0 ? (
+                              parts.map((p, idx) => (
+                                <kbd
+                                  key={idx}
+                                  className="rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                                  style={{
+                                    backgroundColor: 'var(--bg-primary)',
+                                    borderColor: 'var(--border)',
+                                    color: 'var(--accent)',
+                                  }}
+                                >
+                                  {p}
+                                </kbd>
+                              ))
+                            ) : (
+                              <span className="italic" style={{ color: 'var(--text-muted)' }}>
+                                {lang === 'tr' ? 'Atanmamış' : lang === 'de' ? 'Nicht belegt' : 'Unassigned'}
+                              </span>
+                            )}
+                          </button>
+
+                          {combo && !isRecording && (
+                            <button
+                              type="button"
+                              title={lang === 'tr' ? 'Kısayolu Kaldır' : lang === 'de' ? 'Entfernen' : 'Clear shortcut'}
+                              onClick={() => {
+                                setPendingConflict(null);
+                                void updateAppearance({ shortcuts: { ...sc, [def.id]: '' } });
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-[var(--bg-hover)] cursor-pointer"
+                              style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
+
+                          {isModified && !isRecording && (
+                            <button
+                              type="button"
+                              title={
+                                lang === 'tr'
+                                  ? `Varsayılana döndür (${formatShortcutLabel(def.defaultCombo)})`
+                                  : lang === 'de'
+                                    ? `Standard wiederherstellen (${formatShortcutLabel(def.defaultCombo)})`
+                                    : `Reset to default (${formatShortcutLabel(def.defaultCombo)})`
+                              }
+                              onClick={() => {
+                                setPendingConflict(null);
+                                void updateAppearance({
+                                  shortcuts: { ...sc, [def.id]: def.defaultCombo },
+                                });
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-[var(--bg-hover)] cursor-pointer"
+                              style={{ borderColor: 'var(--border)', color: 'var(--accent)' }}
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {filtered.length === 0 && (
+                    <div
+                      className="rounded-xl border py-8 text-center text-xs"
+                      style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                    >
+                      {t(lang, 'noResults')}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })()}

@@ -164,13 +164,7 @@ export interface AppearanceSettings {
   layout?: UiLayoutConfig;
   backupReminderDays?: number;
   lastBackupAt?: number | null;
-  shortcuts?: {
-    commandPalette: string;
-    quickCapture: string;
-    toggleSidebar: string;
-    openSettings: string;
-    fullSearch: string;
-  };
+  shortcuts?: Record<string, string>;
 }
 
 export interface TabItem {

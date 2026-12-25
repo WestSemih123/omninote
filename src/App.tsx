@@ -19,12 +19,20 @@ import { TemplatesModal } from './components/Modals/TemplatesModal';
 import { QuickCaptureModal } from './components/Modals/QuickCaptureModal';
 import { RemindersModal } from './components/Modals/RemindersModal';
 import { AiAssistantModal } from './components/Modals/AiAssistantModal';
+import { ShortcutsModal } from './components/Modals/ShortcutsModal';
 import { GraphView } from './components/Views/GraphView';
 import { DatabaseViews } from './components/Views/DatabaseViews';
 import { TasksView } from './components/Views/TasksView';
 import { HabitsView } from './components/Views/HabitsView';
 import { FlashcardsView } from './components/Views/FlashcardsView';
 import { SearchView } from './components/Views/SearchView';
+import {
+  eventToShortcutCombo,
+  isEditableTarget,
+  resolveShortcuts,
+  SHORTCUT_DEFINITIONS,
+  type ShortcutActionId,
+} from './utils/shortcuts';
 
 export const App: React.FC = () => {
   const initialized = useAppStore((s) => s.initialized);
@@ -40,6 +48,7 @@ export const App: React.FC = () => {
   const importFiles = useAppStore((s) => s.importFiles);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [activeReminderToast, setActiveReminderToast] = useState<string | null>(null);
+  const [shortcutToast, setShortcutToast] = useState<string | null>(null);
 
   const customThemes = useLiveQuery(() => db.customThemes.toArray(), []) ?? [];
 
@@ -113,44 +122,168 @@ export const App: React.FC = () => {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Global keyboard shortcuts (customizable via Settings)
+  // Global keyboard shortcuts (32 customizable shortcuts via Settings)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
-      const st = useAppStore.getState();
-      const sc = {
-        commandPalette: 'k',
-        quickCapture: 'n',
-        toggleSidebar: '\\',
-        openSettings: ',',
-        fullSearch: 'f',
-        ...(st.appearance.shortcuts ?? {}),
-      };
-      const k = e.key.toLowerCase();
+    let toastTimer: number | undefined;
+    const flashToast = (msg: string) => {
+      setShortcutToast(msg);
+      if (toastTimer) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => setShortcutToast(null), 1600);
+    };
 
-      if (k === sc.commandPalette && !e.shiftKey) {
-        e.preventDefault();
-        st.setCommandPaletteOpen(!st.commandPaletteOpen);
-      } else if (k === sc.fullSearch && e.shiftKey) {
-        e.preventDefault();
-        st.setMainView('search');
-      } else if (k === sc.quickCapture && e.shiftKey) {
-        e.preventDefault();
-        st.setQuickCaptureOpen(true);
-      } else if (e.key === '\\' && e.shiftKey) {
-        e.preventDefault();
-        st.toggleSplitWithCurrent();
-      } else if (k === sc.toggleSidebar && !e.shiftKey) {
-        e.preventDefault();
-        st.toggleSidebar();
-      } else if (k === sc.openSettings && !e.shiftKey) {
-        e.preventDefault();
-        st.setSettingsOpen(!st.settingsOpen);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const st = useAppStore.getState();
+      // Pause global shortcut execution while the user is recording a keybinding in Settings
+      if (st.isRecordingShortcut) return;
+
+      const pressed = eventToShortcutCombo(e);
+      if (!pressed) return;
+
+      // Never hijack plain typing inside inputs/editors unless Mod, Alt, or F1-F12 is held
+      const hasModifier = e.ctrlKey || e.metaKey || e.altKey || /^F([1-9]|1[0-2])$/.test(e.key);
+      if (!hasModifier && isEditableTarget(e.target)) return;
+
+      const activeMap = resolveShortcuts(st.appearance.shortcuts);
+      let matched: ShortcutActionId | null = null;
+      for (const def of SHORTCUT_DEFINITIONS) {
+        if (activeMap[def.id] && activeMap[def.id] === pressed) {
+          matched = def.id;
+          break;
+        }
+      }
+      if (!matched) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const lang = st.appearance.language;
+      const activeTab = st.tabs.find((t) => t.id === st.activeTabId);
+
+      switch (matched) {
+        case 'commandPalette':
+          st.setCommandPaletteOpen(!st.commandPaletteOpen);
+          break;
+        case 'fullSearch':
+          st.setMainView('search');
+          break;
+        case 'quickCapture':
+          st.setQuickCaptureOpen(!st.quickCaptureOpen);
+          break;
+        case 'openAiAssistant':
+          st.setAiModalOpen(!st.aiModalOpen);
+          break;
+        case 'openTemplates':
+          st.setTemplatesModalOpen(!st.templatesModalOpen);
+          break;
+        case 'openReminders':
+          st.setRemindersModalOpen(!st.remindersModalOpen);
+          break;
+        case 'openBackup':
+          st.setBackupModalOpen(!st.backupModalOpen);
+          break;
+        case 'openSettings':
+          st.setSettingsOpen(!st.settingsOpen);
+          break;
+        case 'openShortcutsHelp':
+          st.setShortcutsModalOpen(!st.shortcutsModalOpen);
+          break;
+        case 'newNote':
+          void st.createNote({ type: 'note' });
+          break;
+        case 'newDailyNote':
+          void st.openOrCreateDailyNote();
+          break;
+        case 'newCanvas':
+          void st.createNote({
+            type: 'canvas',
+            title: lang === 'tr' ? 'Yeni Çizim' : lang === 'de' ? 'Neue Zeichnung' : 'New Canvas',
+          });
+          break;
+        case 'newFolder':
+          void st.createNote({
+            type: 'folder',
+            title: lang === 'tr' ? 'Yeni Klasör' : lang === 'de' ? 'Neuer Ordner' : 'New Folder',
+          });
+          break;
+        case 'duplicateNote':
+          if (activeTab?.noteId) {
+            void st.duplicateNote(activeTab.noteId);
+            flashToast(lang === 'tr' ? '📄 Not çoğaltıldı' : lang === 'de' ? '📄 Notiz dupliziert' : '📄 Note duplicated');
+          }
+          break;
+        case 'toggleFavorite':
+          if (activeTab?.noteId) {
+            void st.toggleFavoriteActiveNote();
+            flashToast(lang === 'tr' ? '⭐ Favori durumu güncellendi' : lang === 'de' ? '⭐ Favorit umgeschaltet' : '⭐ Toggled favorite');
+          }
+          break;
+        case 'togglePin':
+          if (activeTab?.noteId) {
+            void st.togglePinActiveNote();
+            flashToast(lang === 'tr' ? '📌 Sabitleme güncellendi' : lang === 'de' ? '📌 Anpinnen umgeschaltet' : '📌 Toggled pin');
+          }
+          break;
+        case 'toggleSidebar':
+          st.toggleSidebar();
+          break;
+        case 'toggleSplitView':
+          st.toggleSplitWithCurrent();
+          break;
+        case 'toggleZenMode':
+          st.setZenMode(!st.zenMode);
+          break;
+        case 'fontSizeUp': {
+          const nextSize = Math.min(24, st.appearance.fontSize + 1);
+          void st.updateAppearance({ fontSize: nextSize });
+          flashToast(`Aa ${nextSize}px`);
+          break;
+        }
+        case 'fontSizeDown': {
+          const nextSize = Math.max(12, st.appearance.fontSize - 1);
+          void st.updateAppearance({ fontSize: nextSize });
+          flashToast(`Aa ${nextSize}px`);
+          break;
+        }
+        case 'nextTab':
+          st.nextTab();
+          break;
+        case 'prevTab':
+          st.prevTab();
+          break;
+        case 'closeTab':
+          if (st.activeTabId) st.closeTab(st.activeTabId);
+          break;
+        case 'viewEditor':
+          st.setMainView('editor');
+          break;
+        case 'viewGraph':
+          st.setMainView('graph');
+          break;
+        case 'viewDatabase':
+          st.setMainView('database');
+          break;
+        case 'viewTasks':
+          st.setMainView('tasks');
+          break;
+        case 'viewHabits':
+          st.setMainView('habits');
+          break;
+        case 'viewFlashcards':
+          st.setMainView('flashcards');
+          break;
+        case 'viewSearch':
+          st.setMainView('search');
+          break;
+        case 'viewTrash':
+          st.setMainView('trash');
+          break;
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (toastTimer) window.clearTimeout(toastTimer);
+    };
   }, []);
 
   const activeNoteId = tabs.find((tab) => tab.id === activeTabId)?.noteId ?? null;
@@ -270,6 +403,19 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {shortcutToast && (
+        <div
+          className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-xl animate-scale-in"
+          style={{
+            backgroundColor: 'var(--bg-secondary)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          {shortcutToast}
+        </div>
+      )}
+
       <CommandPalette />
       <SettingsModal />
       <WorkspaceModal />
@@ -279,6 +425,7 @@ export const App: React.FC = () => {
       <QuickCaptureModal />
       <RemindersModal />
       <AiAssistantModal />
+      <ShortcutsModal />
     </div>
   );
 };

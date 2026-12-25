@@ -14,11 +14,14 @@ import {
   FileType2,
   FileSpreadsheet,
   Presentation,
+  Keyboard,
+  Calendar,
 } from 'lucide-react';
 import { db } from '../../db/database';
 import { useAppStore } from '../../store/useAppStore';
 import { BUILTIN_THEMES } from '../../themes/presets';
 import { t } from '../../i18n/translations';
+import { formatShortcutLabel, resolveShortcuts } from '../../utils/shortcuts';
 
 interface PaletteItem {
   id: string;
@@ -42,9 +45,12 @@ export const CommandPalette: React.FC = () => {
   const setWorkspaceModalOpen = useAppStore((s) => s.setWorkspaceModalOpen);
   const setTutorialOpen = useAppStore((s) => s.setTutorialOpen);
   const setAiModalOpen = useAppStore((s) => s.setAiModalOpen);
+  const setShortcutsModalOpen = useAppStore((s) => s.setShortcutsModalOpen);
+  const openOrCreateDailyNote = useAppStore((s) => s.openOrCreateDailyNote);
   const appearance = useAppStore((s) => s.appearance);
   const updateAppearance = useAppStore((s) => s.updateAppearance);
   const lang = appearance.language;
+  const sc = useMemo(() => resolveShortcuts(appearance.shortcuts), [appearance.shortcuts]);
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -98,7 +104,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-new-note',
         group: 'commands',
         label: t(lang, 'newNote'),
-        subtitle: 'Ctrl+N',
+        subtitle: formatShortcutLabel(sc.newNote) || undefined,
         icon: <Plus size={14} />,
         action: () => {
           setOpen(false);
@@ -106,9 +112,26 @@ export const CommandPalette: React.FC = () => {
         },
       },
       {
+        id: 'cmd-daily-note',
+        group: 'commands',
+        label:
+          lang === 'tr'
+            ? 'Bugünün Günlük Notunu Aç'
+            : lang === 'de'
+              ? 'Heutige Tagesnotiz öffnen'
+              : "Open Today's Daily Note",
+        subtitle: formatShortcutLabel(sc.newDailyNote) || undefined,
+        icon: <Calendar size={14} />,
+        action: () => {
+          setOpen(false);
+          void openOrCreateDailyNote();
+        },
+      },
+      {
         id: 'cmd-new-folder',
         group: 'commands',
         label: t(lang, 'newFolder'),
+        subtitle: formatShortcutLabel(sc.newFolder) || undefined,
         icon: <FolderPlus size={14} />,
         action: () => {
           setOpen(false);
@@ -149,10 +172,42 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-ai',
         group: 'commands',
         label: lang === 'tr' ? 'AI Asistanını Aç (Gemini / OpenAI)' : lang === 'de' ? 'KI-Assistent öffnen' : 'Open AI Assistant',
+        subtitle: formatShortcutLabel(sc.openAiAssistant) || undefined,
         icon: <Sparkles size={14} />,
         action: () => {
           setOpen(false);
           setAiModalOpen(true);
+        },
+      },
+      {
+        id: 'cmd-shortcuts-guide',
+        group: 'commands',
+        label:
+          lang === 'tr'
+            ? 'Klavye Kısayolları Rehberi'
+            : lang === 'de'
+              ? 'Tastenkürzel-Übersicht'
+              : 'Keyboard Shortcuts Guide',
+        subtitle: formatShortcutLabel(sc.openShortcutsHelp) || undefined,
+        icon: <Keyboard size={14} />,
+        action: () => {
+          setOpen(false);
+          setShortcutsModalOpen(true);
+        },
+      },
+      {
+        id: 'cmd-shortcuts-customize',
+        group: 'commands',
+        label:
+          lang === 'tr'
+            ? 'Klavye Kısayollarını Özelleştir (Tuş Ata)'
+            : lang === 'de'
+              ? 'Tastenkürzel anpassen'
+              : 'Customize Keyboard Shortcuts',
+        icon: <Keyboard size={14} />,
+        action: () => {
+          setOpen(false);
+          setSettingsOpen(true, 'shortcuts');
         },
       },
       {
@@ -169,7 +224,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-split',
         group: 'commands',
         label: t(lang, 'splitView'),
-        subtitle: 'Ctrl+Shift+\\',
+        subtitle: formatShortcutLabel(sc.toggleSplitView) || undefined,
         icon: <Columns2 size={14} />,
         action: () => {
           toggleSplitWithCurrent();
@@ -180,6 +235,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-zen',
         group: 'commands',
         label: zenMode ? t(lang, 'exitZen') : t(lang, 'zenMode'),
+        subtitle: formatShortcutLabel(sc.toggleZenMode) || undefined,
         icon: <Maximize2 size={14} />,
         action: () => {
           setZenMode(!zenMode);
@@ -190,7 +246,7 @@ export const CommandPalette: React.FC = () => {
         id: 'cmd-settings',
         group: 'commands',
         label: t(lang, 'themeStudio'),
-        subtitle: 'Ctrl+,',
+        subtitle: formatShortcutLabel(sc.openSettings) || undefined,
         icon: <Palette size={14} />,
         action: () => {
           setOpen(false);
@@ -263,6 +319,9 @@ export const CommandPalette: React.FC = () => {
     setWorkspaceModalOpen,
     setTutorialOpen,
     setAiModalOpen,
+    setShortcutsModalOpen,
+    openOrCreateDailyNote,
+    sc,
     updateAppearance,
   ]);
 
