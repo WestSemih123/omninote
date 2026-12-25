@@ -177,17 +177,81 @@ function applyColorTransforms(baseHex: string, clrNode: Element): string {
     } else if (ch.localName === 'lumOff') {
       const [h, s, l] = rgbToHsl(r, g, b);
       [r, g, b] = hslToRgb(h, s, Math.max(0, Math.min(1, l + val)));
+    } else if (ch.localName === 'satMod') {
+      const [h, s, l] = rgbToHsl(r, g, b);
+      [r, g, b] = hslToRgb(h, Math.max(0, Math.min(1, s * val)), l);
+    } else if (ch.localName === 'satOff') {
+      const [h, s, l] = rgbToHsl(r, g, b);
+      [r, g, b] = hslToRgb(h, Math.max(0, Math.min(1, s + val)), l);
     }
   }
   return rgbToHex(r, g, b);
 }
+
+const PRESET_COLOR_MAP: Record<string, string> = {
+  black: '#000000',
+  white: '#ffffff',
+  red: '#ff0000',
+  darkred: '#8b0000',
+  crimson: '#dc143c',
+  firebrick: '#b22222',
+  maroon: '#800000',
+  brown: '#a52a2a',
+  coral: '#ff7f50',
+  tomato: '#ff6347',
+  orange: '#ffa500',
+  darkorange: '#ff8c00',
+  gold: '#ffd700',
+  yellow: '#ffff00',
+  olive: '#808000',
+  green: '#008000',
+  darkgreen: '#006400',
+  lime: '#00ff00',
+  limegreen: '#32cd32',
+  forestgreen: '#228b22',
+  teal: '#008080',
+  cyan: '#00ffff',
+  aqua: '#00ffff',
+  deepskyblue: '#00bfff',
+  skyblue: '#87ceeb',
+  steelblue: '#4682b4',
+  royalblue: '#4169e1',
+  blue: '#0000ff',
+  mediumblue: '#0000cd',
+  darkblue: '#00008b',
+  navy: '#000080',
+  indigo: '#4b0082',
+  purple: '#800080',
+  violet: '#ee82ee',
+  magenta: '#ff00ff',
+  pink: '#ffc0cb',
+  deeppink: '#ff1493',
+  gray: '#808080',
+  grey: '#808080',
+  dkgray: '#a9a9a9',
+  darkgray: '#a9a9a9',
+  darkgrey: '#a9a9a9',
+  dimgray: '#696969',
+  dimgrey: '#696969',
+  ltgray: '#d3d3d3',
+  lightgray: '#d3d3d3',
+  lightgrey: '#d3d3d3',
+  silver: '#c0c0c0',
+  slategray: '#708090',
+  slategrey: '#708090',
+  dkslategray: '#2f4f4f',
+};
 
 function isDarkHex(hex: string): boolean {
   const [r, g, b] = hexToRgb(hex);
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
 }
 
-async function parseThemeColors(zip: JSZip, parser: DOMParser): Promise<ThemeColorMap> {
+async function parseThemeColors(
+  zip: JSZip,
+  parser: DOMParser,
+  preferredThemePath?: string
+): Promise<ThemeColorMap> {
   const colors: ThemeColorMap = {
     dk1: '#000000',
     lt1: '#ffffff',
@@ -207,7 +271,10 @@ async function parseThemeColors(zip: JSZip, parser: DOMParser): Promise<ThemeCol
     folHlink: '#7c3aed',
   };
 
-  const themeFile = Object.keys(zip.files).find((p) => /^ppt\/theme\/theme\d+\.xml$/i.test(p));
+  const themeFile =
+    (preferredThemePath && zip.files[preferredThemePath] ? preferredThemePath : undefined) ||
+    (zip.files['ppt/theme/theme1.xml'] ? 'ppt/theme/theme1.xml' : undefined) ||
+    Object.keys(zip.files).find((p) => /^ppt\/theme\/theme\d+\.xml$/i.test(p));
   if (!themeFile) return colors;
 
   try {
@@ -252,22 +319,96 @@ function applyColorMap(baseTheme: ThemeColorMap, doc: Document | null): ThemeCol
 
 function extractColorFromNode(node: Element | null | undefined, theme: ThemeColorMap): string | undefined {
   if (!node) return undefined;
-  const srgbEl = node.getElementsByTagNameNS('*', 'srgbClr')[0];
+  const srgbEl = node.localName === 'srgbClr' ? node : node.getElementsByTagNameNS('*', 'srgbClr')[0];
   if (srgbEl) {
     const val = srgbEl.getAttribute('val');
     if (val) return applyColorTransforms(`#${val}`, srgbEl);
   }
-  const schemeEl = node.getElementsByTagNameNS('*', 'schemeClr')[0];
+  const schemeEl = node.localName === 'schemeClr' ? node : node.getElementsByTagNameNS('*', 'schemeClr')[0];
   if (schemeEl) {
     const val = schemeEl.getAttribute('val');
     if (val && theme[val]) return applyColorTransforms(theme[val], schemeEl);
   }
-  const sysEl = node.getElementsByTagNameNS('*', 'sysClr')[0];
+  const sysEl = node.localName === 'sysClr' ? node : node.getElementsByTagNameNS('*', 'sysClr')[0];
   if (sysEl) {
     const last = sysEl.getAttribute('lastClr');
     if (last) return applyColorTransforms(`#${last}`, sysEl);
   }
+  const prstEl = node.localName === 'prstClr' ? node : node.getElementsByTagNameNS('*', 'prstClr')[0];
+  if (prstEl) {
+    const val = (prstEl.getAttribute('val') ?? '').toLowerCase();
+    const mapped = PRESET_COLOR_MAP[val];
+    if (mapped) return applyColorTransforms(mapped, prstEl);
+  }
+  const scrgbEl = node.localName === 'scrgbClr' ? node : node.getElementsByTagNameNS('*', 'scrgbClr')[0];
+  if (scrgbEl) {
+    const r = Math.round((parseInt(scrgbEl.getAttribute('r') ?? '0', 10) / 100000) * 255);
+    const g = Math.round((parseInt(scrgbEl.getAttribute('g') ?? '0', 10) / 100000) * 255);
+    const b = Math.round((parseInt(scrgbEl.getAttribute('b') ?? '0', 10) / 100000) * 255);
+    return applyColorTransforms(rgbToHex(r, g, b), scrgbEl);
+  }
+  const hslEl = node.localName === 'hslClr' ? node : node.getElementsByTagNameNS('*', 'hslClr')[0];
+  if (hslEl) {
+    const h = (parseInt(hslEl.getAttribute('hue') ?? '0', 10) / 60000) / 360;
+    const s = parseInt(hslEl.getAttribute('sat') ?? '0', 10) / 100000;
+    const l = parseInt(hslEl.getAttribute('lum') ?? '0', 10) / 100000;
+    const [r, g, b] = hslToRgb(h, s, l);
+    return applyColorTransforms(rgbToHex(r, g, b), hslEl);
+  }
   return undefined;
+}
+
+function getDirectChild(parent: Element | null | undefined, localName: string): Element | undefined {
+  if (!parent) return undefined;
+  return Array.from(parent.children).find((c) => c.localName === localName);
+}
+
+function extractFillColorFromSpPr(
+  spPr: Element | null | undefined,
+  theme: ThemeColorMap
+): string | undefined {
+  if (!spPr) return undefined;
+  if (getDirectChild(spPr, 'noFill')) return undefined;
+  const solidFill = getDirectChild(spPr, 'solidFill');
+  if (solidFill) return extractColorFromNode(solidFill, theme);
+  const gradFill = getDirectChild(spPr, 'gradFill');
+  if (gradFill) {
+    const stops = Array.from(gradFill.getElementsByTagNameNS('*', 'gs'));
+    const midStop = stops[Math.floor(stops.length / 2)] || stops[0];
+    if (midStop) return extractColorFromNode(midStop, theme);
+  }
+  const pattFill = getDirectChild(spPr, 'pattFill');
+  if (pattFill) {
+    const fgClr = getDirectChild(pattFill, 'fgClr');
+    if (fgClr) return extractColorFromNode(fgClr, theme);
+  }
+  return undefined;
+}
+
+function extractStrokeColorFromSpPr(
+  spPr: Element | null | undefined,
+  theme: ThemeColorMap
+): string | undefined {
+  if (!spPr) return undefined;
+  const ln = getDirectChild(spPr, 'ln');
+  if (!ln || getDirectChild(ln, 'noFill')) return undefined;
+  const solidFill = getDirectChild(ln, 'solidFill');
+  return solidFill ? extractColorFromNode(solidFill, theme) : undefined;
+}
+
+function deriveOfficePaletteColor(basePalette: string[], colorIndex: number): string {
+  const safePalette = basePalette.length > 0 ? basePalette : DEFAULT_CHART_PALETTE;
+  const idx = Math.max(0, colorIndex);
+  const base = safePalette[idx % safePalette.length];
+  const cycle = Math.floor(idx / safePalette.length);
+  if (cycle === 0) return base;
+  const [r, g, b] = hexToRgb(base);
+  const [h, s, l] = rgbToHsl(r, g, b);
+  // PowerPoint/Excel cycles darker then lighter variants when series exceed 6 accents
+  const adjustedL =
+    cycle % 2 === 1 ? Math.max(0.18, l * 0.72) : Math.min(0.86, l + (1 - l) * 0.42);
+  const [nr, ng, nb] = hslToRgb(h, s, adjustedL);
+  return rgbToHex(nr, ng, nb);
 }
 
 function getRelAttr(el: Element | null | undefined, name: 'embed' | 'id' | 'link'): string | null {
@@ -575,6 +716,41 @@ async function parseTableStyles(
   return map;
 }
 
+async function parseChartColorStyle(
+  zip: JSZip,
+  chartPath: string,
+  parser: DOMParser,
+  theme: ThemeColorMap
+): Promise<string[]> {
+  try {
+    const rels = await parseRelsMap(zip, chartPath, parser);
+    for (const rel of rels.values()) {
+      if (rel.type.includes('chartColorStyle') && zip.files[rel.target]) {
+        const xml = await zip.files[rel.target].async('string');
+        const doc = parser.parseFromString(xml, 'application/xml');
+        const csRoot = doc.documentElement;
+        const colors: string[] = [];
+        for (const ch of Array.from(csRoot.children)) {
+          if (
+            ch.localName === 'srgbClr' ||
+            ch.localName === 'schemeClr' ||
+            ch.localName === 'prstClr' ||
+            ch.localName === 'scrgbClr' ||
+            ch.localName === 'sysClr'
+          ) {
+            const col = extractColorFromNode(ch, theme);
+            if (col) colors.push(col);
+          }
+        }
+        if (colors.length > 0) return colors;
+      }
+    }
+  } catch {
+    // ignore missing or malformed color style
+  }
+  return [];
+}
+
 async function parseChartXml(
   zip: JSZip,
   chartPath: string,
@@ -586,6 +762,21 @@ async function parseChartXml(
   try {
     const xml = await file.async('string');
     const doc = parser.parseFromString(xml, 'application/xml');
+
+    // Respect optional <c:clrMapOvr> inside chart.xml and optional Office 2013+ colors*.xml
+    const chartTheme = applyColorMap(theme, doc);
+    const colorStylePalette = await parseChartColorStyle(zip, chartPath, parser, chartTheme);
+    const accentPalette =
+      colorStylePalette.length > 0
+        ? colorStylePalette
+        : [
+            chartTheme.accent1,
+            chartTheme.accent2,
+            chartTheme.accent3,
+            chartTheme.accent4,
+            chartTheme.accent5,
+            chartTheme.accent6,
+          ].filter(Boolean);
 
     const titleNode = doc.getElementsByTagNameNS('*', 'title')[0];
     const title = titleNode
@@ -623,8 +814,16 @@ async function parseChartXml(
       }
     }
 
-    // Read Y-axis scaling & number format (e.g. "$#,##0.0;($#,##0.0)")
+    // Read plotArea background/border & Y-axis scaling / gridline color / number format
+    const plotArea = doc.getElementsByTagNameNS('*', 'plotArea')[0];
+    const plotSpPr = getDirectChild(plotArea, 'spPr');
+    const plotBgColor = extractFillColorFromSpPr(plotSpPr, chartTheme);
+    const plotBorderColor = extractStrokeColorFromSpPr(plotSpPr, chartTheme);
+
     const valAx = doc.getElementsByTagNameNS('*', 'valAx')[0];
+    const gridSpPr = getDirectChild(valAx?.getElementsByTagNameNS('*', 'majorGridlines')[0], 'spPr');
+    const gridlineColor = extractStrokeColorFromSpPr(gridSpPr, chartTheme);
+
     const numFmt =
       valAx?.getElementsByTagNameNS('*', 'numFmt')[0]?.getAttribute('formatCode') ||
       doc.getElementsByTagNameNS('*', 'numFmt')[0]?.getAttribute('formatCode') ||
@@ -643,33 +842,55 @@ async function parseChartXml(
 
     const serNodes = Array.from(doc.getElementsByTagNameNS('*', 'ser'));
     let categories: string[] = [];
-    const series: SlideChartSeries[] = [];
+    const parsedSeries: { order: number; ser: SlideChartSeries }[] = [];
 
-    serNodes.forEach((ser, idx) => {
-      const txNode = ser.getElementsByTagNameNS('*', 'tx')[0];
+    serNodes.forEach((ser, loopIdx) => {
+      const idxEl = getDirectChild(ser, 'idx');
+      const orderEl = getDirectChild(ser, 'order');
+      const colorIdx = idxEl ? parseInt(idxEl.getAttribute('val') ?? String(loopIdx), 10) : loopIdx;
+      const orderVal = orderEl ? parseInt(orderEl.getAttribute('val') ?? String(loopIdx), 10) : loopIdx;
+
+      const txNode = getDirectChild(ser, 'tx');
       const name =
         txNode?.getElementsByTagNameNS('*', 'v')[0]?.textContent?.trim() ||
-        `Series ${idx + 1}`;
+        `Series ${loopIdx + 1}`;
 
-      const themeChartColors = [
-        theme.accent1,
-        theme.accent2,
-        theme.accent3,
-        theme.accent4,
-        theme.accent5,
-        theme.accent6,
-        ...DEFAULT_CHART_PALETTE,
-      ].filter(Boolean);
-
-      const spPr = ser.getElementsByTagNameNS('*', 'spPr')[0];
-      const solid = spPr?.getElementsByTagNameNS('*', 'solidFill')[0];
+      // IMPORTANT: Inspect ONLY the direct <c:spPr> child of <c:ser>, and ONLY direct fill (not <a:ln> border)!
+      const directSpPr = getDirectChild(ser, 'spPr');
+      const explicitFill = extractFillColorFromSpPr(directSpPr, chartTheme);
+      const strokeColor = extractStrokeColorFromSpPr(directSpPr, chartTheme);
       const color =
-        extractColorFromNode(solid, theme) ||
-        themeChartColors[idx % themeChartColors.length];
+        explicitFill ||
+        deriveOfficePaletteColor(
+          accentPalette.length > 0 ? accentPalette : DEFAULT_CHART_PALETTE,
+          Number.isNaN(colorIdx) ? loopIdx : colorIdx
+        );
+
+      // Extract per-point <c:dPt> color overrides (e.g. highlighted or negative bars / pie slices)
+      const pointColors: Record<number, string> = {};
+      for (const ch of Array.from(ser.children)) {
+        if (ch.localName === 'dPt') {
+          const ptIdxStr = getDirectChild(ch, 'idx')?.getAttribute('val');
+          const ptSpPr = getDirectChild(ch, 'spPr');
+          const ptCol = extractFillColorFromSpPr(ptSpPr, chartTheme);
+          if (ptIdxStr !== null && ptIdxStr !== undefined && ptCol) {
+            const ptIdx = parseInt(ptIdxStr, 10);
+            if (!Number.isNaN(ptIdx)) pointColors[ptIdx] = ptCol;
+          }
+        }
+      }
+
+      // Extract series data label text color if specified
+      const serDLbls = getDirectChild(ser, 'dLbls');
+      const dLblDefRPr = serDLbls?.getElementsByTagNameNS('*', 'defRPr')[0];
+      const dataLabelColor = extractColorFromNode(
+        dLblDefRPr ? getDirectChild(dLblDefRPr, 'solidFill') : undefined,
+        chartTheme
+      );
 
       // Support both standard c:strRef/c:numRef AND multi-level c:multiLvlStrRef (e.g. "2012\n(Proj)")
       if (categories.length === 0) {
-        const catNode = ser.getElementsByTagNameNS('*', 'cat')[0];
+        const catNode = getDirectChild(ser, 'cat');
         if (catNode) {
           const lvls = Array.from(catNode.getElementsByTagNameNS('*', 'lvl'));
           if (lvls.length > 0) {
@@ -705,7 +926,7 @@ async function parseChartXml(
         }
       }
 
-      const valNode = ser.getElementsByTagNameNS('*', 'val')[0];
+      const valNode = getDirectChild(ser, 'val');
       const values: number[] = [];
       if (valNode) {
         const pts = Array.from(valNode.getElementsByTagNameNS('*', 'pt'));
@@ -722,9 +943,22 @@ async function parseChartXml(
       }
 
       if (values.length > 0) {
-        series.push({ name, color, values });
+        parsedSeries.push({
+          order: Number.isNaN(orderVal) ? loopIdx : orderVal,
+          ser: {
+            name,
+            color,
+            strokeColor,
+            dataLabelColor,
+            pointColors: Object.keys(pointColors).length > 0 ? pointColors : undefined,
+            values,
+          },
+        });
       }
     });
+
+    parsedSeries.sort((a, b) => a.order - b.order);
+    const series = parsedSeries.map((p) => p.ser);
 
     if (series.length === 0) return null;
     if (categories.length === 0) {
@@ -742,6 +976,9 @@ async function parseChartXml(
       yMin,
       yMax,
       yMajorUnit,
+      plotBgColor,
+      plotBorderColor,
+      gridlineColor,
     };
   } catch {
     return null;
@@ -1296,7 +1533,8 @@ export async function parsePptxFull(file: File): Promise<PresentationData> {
         });
     }
 
-    const baseTheme = await parseThemeColors(zip, parser);
+    const defaultTheme = await parseThemeColors(zip, parser);
+    const themeCache = new Map<string, ThemeColorMap>();
     const rootTransform = makeRootTransform(slideCx, slideCy);
 
     for (let i = 0; i < orderedSlidePaths.length; i++) {
@@ -1330,6 +1568,20 @@ export async function parsePptxFull(file: File): Promise<PresentationData> {
               break;
             }
           }
+          break;
+        }
+      }
+
+      // Resolve this SlideMaster's exact theme XML (handles multi-theme presentations!)
+      let baseTheme = defaultTheme;
+      for (const mRel of masterRels.values()) {
+        if (mRel.type.endsWith('/theme') && zip.files[mRel.target]) {
+          let cached = themeCache.get(mRel.target);
+          if (!cached) {
+            cached = await parseThemeColors(zip, parser, mRel.target);
+            themeCache.set(mRel.target, cached);
+          }
+          baseTheme = cached;
           break;
         }
       }

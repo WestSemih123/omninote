@@ -74,6 +74,26 @@ function formatChartNumber(val: number, numFmt?: string, forAxis = false): strin
   return val < 0 ? `-${formatted}` : formatted;
 }
 
+function isDarkChartColor(hex: string): boolean {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return true;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.62;
+}
+
+function niceAxisStep(rawStep: number): number {
+  if (rawStep <= 0 || !Number.isFinite(rawStep)) return 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  if (norm <= 1) return 1 * mag;
+  if (norm <= 2) return 2 * mag;
+  if (norm <= 2.5) return 2.5 * mag;
+  if (norm <= 5) return 5 * mag;
+  return 10 * mag;
+}
+
 // High-fidelity SVG Chart renderer (Bar, Stacked Bar with totals & currency, Horizontal Bar, Line, Pie)
 const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
   const { chartType, categories, series, title, numFmt, showDataLabels, showStackedTotals } = chart;
@@ -110,7 +130,7 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
           const x2 = cx + r * Math.cos(angle);
           const y2 = cy + r * Math.sin(angle);
           const large = slice > Math.PI ? 1 : 0;
-          const col = palette[i % palette.length];
+          const col = series[0]?.pointColors?.[i] || palette[i % palette.length];
           return (
             <g key={i}>
               <path d={`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`} fill={col} />
@@ -147,18 +167,29 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
         }
       }
     }
-    if (chart.yMax === undefined) maxVal = Math.ceil(maxVal * 1.12);
-    if (chart.yMin === undefined && minVal < 0) minVal = Math.floor(minVal * 1.2);
   }
   if (maxVal === minVal) maxVal = minVal + 10;
 
-  const span = maxVal - minVal;
+  let step = chart.yMajorUnit && chart.yMajorUnit > 0 ? chart.yMajorUnit : niceAxisStep((maxVal - minVal) / 5);
+  if (chart.yMax === undefined) {
+    maxVal = Math.ceil((maxVal * 1.08) / step) * step;
+  }
+  if (chart.yMin === undefined && minVal < 0) {
+    minVal = Math.floor((minVal * 1.08) / step) * step;
+  }
+  if (chart.yMajorUnit === undefined) {
+    step = niceAxisStep((maxVal - minVal) / 5);
+    if (chart.yMax === undefined) maxVal = Math.ceil(maxVal / step) * step;
+    if (chart.yMin === undefined && minVal < 0) minVal = Math.floor(minVal / step) * step;
+  }
+
+  const span = Math.max(0.0001, maxVal - minVal);
   const yToPx = (val: number) => padT + ((maxVal - val) / span) * plotH;
   const zeroY = yToPx(0);
 
   let tickValues: number[] = [];
-  if (chart.yMajorUnit && chart.yMajorUnit > 0 && span / chart.yMajorUnit <= 16) {
-    for (let v = minVal; v <= maxVal + 0.0001; v += chart.yMajorUnit) {
+  if (step > 0 && span / step <= 16) {
+    for (let v = minVal; v <= maxVal + step * 0.01; v += step) {
       tickValues.push(Number(v.toFixed(4)));
     }
   } else {
@@ -167,6 +198,9 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
   }
 
   const slotW = plotW / Math.max(1, categories.length);
+  const plotBg = chart.plotBgColor || '#ffffff';
+  const plotBorder = chart.plotBorderColor || '#64748b';
+  const gridColor = chart.gridlineColor || '#94a3b8';
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-full w-full">
@@ -177,19 +211,19 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
       )}
 
       {/* Plot area border & horizontal gridlines */}
-      <rect x={padL} y={padT} width={plotW} height={plotH} fill="#ffffff" stroke="#64748b" strokeWidth={1} />
+      <rect x={padL} y={padT} width={plotW} height={plotH} fill={plotBg} stroke={plotBorder} strokeWidth={1} />
       {tickValues.map((tv, i) => {
         const y = yToPx(tv);
         return (
           <g key={i}>
-            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#94a3b8" strokeWidth={0.75} />
+            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke={gridColor} strokeWidth={0.65} strokeOpacity={0.55} />
             <text x={padL - 7} y={y + 4} textAnchor="end" fontSize="11" fill="#1e293b">
               {formatChartNumber(tv, numFmt, true)}
             </text>
           </g>
         );
       })}
-      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#0f172a" strokeWidth={1.4} />
+      <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#0f172a" strokeWidth={1.3} />
 
       {/* Vertical Bars (Stacked or Clustered) */}
       {(chartType === 'stackedBar' || chartType === 'bar' || chartType === 'horizontalBar') &&
@@ -230,6 +264,10 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
             }
 
             const rectH = Math.max(1, Math.abs(yBot - yTop));
+            const barFill = s.pointColors?.[ci] || s.color;
+            const barStroke = s.strokeColor || 'none';
+            const labelFill = s.dataLabelColor || (isDarkChartColor(barFill) ? '#ffffff' : '#111827');
+
             return (
               <g key={si}>
                 <rect
@@ -237,18 +275,18 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
                   y={Math.min(yTop, yBot)}
                   width={barW}
                   height={rectH}
-                  fill={s.color}
-                  stroke="#334155"
-                  strokeWidth={0.4}
+                  fill={barFill}
+                  stroke={barStroke}
+                  strokeWidth={s.strokeColor ? 0.7 : 0}
                 />
-                {showDataLabels !== false && rectH > 13 && (
+                {showDataLabels !== false && rectH >= 11 && (
                   <text
                     x={x + barW / 2}
-                    y={Math.min(yTop, yBot) + rectH / 2 + 3.5}
+                    y={Math.min(yTop, yBot) + rectH / 2 + (rectH < 14 ? 3 : 3.5)}
                     textAnchor="middle"
-                    fontSize="10"
+                    fontSize={rectH < 14 ? '8.5' : '10'}
                     fontWeight="600"
-                    fill="#ffffff"
+                    fill={labelFill}
                   >
                     {formatChartNumber(v, numFmt)}
                   </text>
@@ -315,7 +353,7 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
               const y = yToPx(s.values[ci] ?? 0);
               return (
                 <g key={ci}>
-                  <circle cx={x} cy={y} r={4} fill={s.color} />
+                  <circle cx={x} cy={y} r={4} fill={s.pointColors?.[ci] || s.color} />
                   {si === 0 && (
                     <text x={x} y={padT + plotH + 16} textAnchor="middle" fontSize="10.5" fill="#1e293b">
                       {cat.slice(0, 10)}
@@ -331,7 +369,15 @@ const SlideChartSvg: React.FC<{ chart: SlideChartData }> = ({ chart }) => {
       <g transform={`translate(${padL + 30}, ${H - 14})`}>
         {series.map((s, si) => (
           <g key={si} transform={`translate(${si * 175}, 0)`}>
-            <rect x={0} y={-9} width={10} height={10} fill={s.color} stroke="#334155" strokeWidth={0.5} />
+            <rect
+              x={0}
+              y={-9}
+              width={10}
+              height={10}
+              fill={s.color}
+              stroke={s.strokeColor || '#334155'}
+              strokeWidth={0.5}
+            />
             <text x={15} y={0} fontSize="11.5" fill="#1e293b">
               {s.name.slice(0, 24)}
             </text>

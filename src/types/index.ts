@@ -224,6 +224,9 @@ export interface SlideTextParagraph {
 export interface SlideChartSeries {
   name: string;
   color: string;
+  strokeColor?: string;
+  dataLabelColor?: string;
+  pointColors?: Record<number, string>;
   values: number[];
 }
 
@@ -238,6 +241,9 @@ export interface SlideChartData {
   yMin?: number;
   yMax?: number;
   yMajorUnit?: number;
+  plotBgColor?: string;
+  plotBorderColor?: string;
+  gridlineColor?: string;
 }
 
 export interface SlideTableCell {
